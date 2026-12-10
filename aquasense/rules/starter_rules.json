@@ -1,0 +1,29 @@
+{
+  "_note": "Starter thresholds are placeholders to get the pipeline running. They are NOT validated health guidance. Tune them using history/backtesting and official state criteria. Levels are checked top-down; the first match wins.",
+  "rules": [
+    {
+      "id": "runoff",
+      "title": "Runoff / turbidity risk",
+      "levels": [
+        {"level": "high", "any": [["rain_48h_mm", ">=", 50], ["turbidity_fnu", ">=", 100]]},
+        {"level": "elevated", "any": [["rain_48h_mm", ">=", 25], ["turbidity_fnu", ">=", 40]]}
+      ]
+    },
+    {
+      "id": "algal_bloom",
+      "title": "Algal bloom conditions",
+      "levels": [
+        {"level": "high", "all": [["water_temp_c", ">=", 27], ["wind_max_kmh", "<", 12]]},
+        {"level": "elevated", "any": [["water_temp_c", ">=", 25], ["air_tmax_c", ">=", 30]]}
+      ]
+    },
+    {
+      "id": "low_oxygen",
+      "title": "Low dissolved oxygen / fish stress",
+      "levels": [
+        {"level": "high", "any": [["do_mg_l", "<", 3]]},
+        {"level": "elevated", "any": [["do_mg_l", "<", 5]]}
+      ]
+    }
+  ]
+}
