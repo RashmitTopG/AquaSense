@@ -41,7 +41,8 @@ def fetch_site(site_id: str) -> dict:
     lon, lat = data["geometry"]["coordinates"][:2]
     props = data["properties"]
     return {"id": site_id, "name": props.get("monitoring_location_name"), "lat": lat, "lon": lon,
-            "state": props.get("state_name"), "huc": props.get("hydrologic_unit_code")}
+            "state": props.get("state_name"), "huc": props.get("hydrologic_unit_code"),
+            "site_type_code": props.get("site_type_code"), "site_type": props.get("site_type")}
 
 
 def fetch_latest(site_id: str) -> list[dict]:
@@ -70,3 +71,86 @@ def fetch_latest(site_id: str) -> list[dict]:
             "approval": p.get("approval_status"),
         })
     return out
+
+
+# Parameters that say something about water *quality* (vs. just flow/level). Used to style map markers.
+QUALITY_PARAMS = {"water_temp_c", "do_mg_l", "ph", "spec_cond_us_cm", "turbidity_fnu", "nitrate_mg_l",
+                  "chlorophyll_ug_l", "chlorophyll_rfu", "phycocyanin_ug_l", "phycocyanin_rfu"}
+CODE_BY_NAME = {v: k for k, v in PARAMETERS.items()}
+
+
+def _since(hours: float, round_to_hours: int = 24) -> str:
+    """An ISO start time rounded down, so the request URL (and its cache entry) is stable for a while."""
+    t = datetime.now(timezone.utc).timestamp() - hours * 3600
+    step = round_to_hours * 3600
+    t = t - (t % step)
+    return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def fetch_tile(lon0: int, lat0: int, *, recent_hours: float = 48) -> list[dict]:
+    """Sites with any continuous reading in the last `recent_hours`, inside the 1°x1° tile at (lon0, lat0).
+
+    Tiles keep the cache useful while the user pans the map.
+    """
+    data = get_json(f"{BASE}/latest-continuous/items", _params({
+        "bbox": f"{lon0},{lat0},{lon0 + 1},{lat0 + 1}",
+        "datetime": f"{_since(recent_hours)}/..",
+        "properties": "monitoring_location_id,parameter_code,time",
+        "limit": 10000,
+    }), ttl=900)
+    sites: dict[str, dict] = {}
+    for feat in (data or {}).get("features", []):
+        p = feat["properties"]
+        geom = feat.get("geometry") or {}
+        coords = geom.get("coordinates")
+        if not coords:
+            continue
+        s = sites.setdefault(p["monitoring_location_id"], {
+            "id": p["monitoring_location_id"], "lon": coords[0], "lat": coords[1], "params": set(), "last": p["time"]})
+        name = PARAMETERS.get(p["parameter_code"])
+        if name:
+            s["params"].add(name)
+        s["last"] = max(s["last"], p["time"])
+    return [{**s, "params": sorted(s["params"])} for s in sites.values()]
+
+
+def fetch_names(site_ids: list[str]) -> dict[str, str]:
+    """Monitoring-location names for many ids (batched, cached for a day)."""
+    names: dict[str, str] = {}
+    ids = sorted(set(site_ids))
+    for i in range(0, len(ids), 60):
+        chunk = ids[i:i + 60]
+        data = get_json(f"{BASE}/monitoring-locations/items", _params({
+            "id": ",".join(chunk), "properties": "monitoring_location_name", "limit": len(chunk),
+            "skipGeometry": "true"}), ttl=86400)
+        for feat in (data or {}).get("features", []):
+            names[feat["id"]] = feat["properties"].get("monitoring_location_name")
+    return names
+
+
+def fetch_history(site_id: str, parameter_code: str, *, days: int = 7) -> list[dict]:
+    """Continuous values for one parameter over the past `days`, averaged to hourly points.
+
+    A site can carry several series for one code (e.g. sensors at two depths); keep the one with the most data.
+    """
+    data = get_json(f"{BASE}/continuous/items", _params({
+        "monitoring_location_id": site_id,
+        "parameter_code": parameter_code,
+        "datetime": f"{_since(days * 24, round_to_hours=1)}/..",
+        "properties": "time,value,time_series_id",
+        "skipGeometry": "true",
+        "limit": 50000,
+    }), ttl=900, timeout=60)
+    by_series: dict[str, dict[str, list[float]]] = {}
+    for feat in (data or {}).get("features", []):
+        p = feat["properties"]
+        try:
+            v = float(p["value"])
+        except (TypeError, ValueError):
+            continue
+        hour = p["time"][:13]  # 'YYYY-MM-DDTHH'
+        by_series.setdefault(p.get("time_series_id") or "", {}).setdefault(hour, []).append(v)
+    if not by_series:
+        return []
+    series = max(by_series.values(), key=len)
+    return [{"time": f"{h}:00:00+00:00", "value": round(sum(vs) / len(vs), 3)} for h, vs in sorted(series.items())]

@@ -1,0 +1,185 @@
+{
+ "_note": "Featured river points outside the US. Coordinates are already snapped to the GloFAS 0.05° river cell (see aquasense/fetchers/glofas.py snap()); mean_m3s is the modelled mean over the year to 2026-12-09.",
+ "sites": [
+  {
+   "id": "GEO-29.975_78.125",
+   "name": "Ganga at Haridwar",
+   "river": "Ganga",
+   "region": "Uttarakhand",
+   "country": "India",
+   "lat": 29.975,
+   "lon": 78.125,
+   "mean_m3s": 527.06
+  },
+  {
+   "id": "GEO-26.475_80.325",
+   "name": "Ganga at Kanpur",
+   "river": "Ganga",
+   "region": "Uttar Pradesh",
+   "country": "India",
+   "lat": 26.475,
+   "lon": 80.325,
+   "mean_m3s": 1026.39
+  },
+  {
+   "id": "GEO-25.375_81.875",
+   "name": "Ganga at Prayagraj",
+   "river": "Ganga",
+   "region": "Uttar Pradesh",
+   "country": "India",
+   "lat": 25.375,
+   "lon": 81.875,
+   "mean_m3s": 3226.78
+  },
+  {
+   "id": "GEO-25.325_83.025",
+   "name": "Ganga at Varanasi",
+   "river": "Ganga",
+   "region": "Uttar Pradesh",
+   "country": "India",
+   "lat": 25.325,
+   "lon": 83.025,
+   "mean_m3s": 3581.44
+  },
+  {
+   "id": "GEO-25.625_85.175",
+   "name": "Ganga at Patna",
+   "river": "Ganga",
+   "region": "Bihar",
+   "country": "India",
+   "lat": 25.625,
+   "lon": 85.175,
+   "mean_m3s": 9999.16
+  },
+  {
+   "id": "GEO-28.625_77.225",
+   "name": "Yamuna at Delhi",
+   "river": "Yamuna",
+   "region": "Delhi",
+   "country": "India",
+   "lat": 28.625,
+   "lon": 77.225,
+   "mean_m3s": 302.48
+  },
+  {
+   "id": "GEO-27.175_78.025",
+   "name": "Yamuna at Agra",
+   "river": "Yamuna",
+   "region": "Uttar Pradesh",
+   "country": "India",
+   "lat": 27.175,
+   "lon": 78.025,
+   "mean_m3s": 380.05
+  },
+  {
+   "id": "GEO-26.225_91.725",
+   "name": "Brahmaputra at Guwahati",
+   "river": "Brahmaputra",
+   "region": "Assam",
+   "country": "India",
+   "lat": 26.225,
+   "lon": 91.725,
+   "mean_m3s": 11477.53
+  },
+  {
+   "id": "GEO-26.525_88.725",
+   "name": "Teesta at Jalpaiguri",
+   "river": "Teesta",
+   "region": "West Bengal",
+   "country": "India",
+   "lat": 26.525,
+   "lon": 88.725,
+   "mean_m3s": 741.73
+  },
+  {
+   "id": "GEO-17.025_81.725",
+   "name": "Godavari at Rajahmundry",
+   "river": "Godavari",
+   "region": "Andhra Pradesh",
+   "country": "India",
+   "lat": 17.025,
+   "lon": 81.725,
+   "mean_m3s": 3186.4
+  },
+  {
+   "id": "GEO-16.475_80.575",
+   "name": "Krishna at Vijayawada",
+   "river": "Krishna",
+   "region": "Andhra Pradesh",
+   "country": "India",
+   "lat": 16.475,
+   "lon": 80.575,
+   "mean_m3s": 430.67
+  },
+  {
+   "id": "GEO-12.425_76.675",
+   "name": "Kaveri at Srirangapatna",
+   "river": "Kaveri",
+   "region": "Karnataka",
+   "country": "India",
+   "lat": 12.425,
+   "lon": 76.675,
+   "mean_m3s": 68.74
+  },
+  {
+   "id": "GEO-23.125_79.875",
+   "name": "Narmada at Jabalpur",
+   "river": "Narmada",
+   "region": "Madhya Pradesh",
+   "country": "India",
+   "lat": 23.125,
+   "lon": 79.875,
+   "mean_m3s": 416.48
+  },
+  {
+   "id": "GEO-20.475_85.875",
+   "name": "Mahanadi at Cuttack",
+   "river": "Mahanadi",
+   "region": "Odisha",
+   "country": "India",
+   "lat": 20.475,
+   "lon": 85.875,
+   "mean_m3s": 2798.56
+  },
+  {
+   "id": "GEO-21.225_72.825",
+   "name": "Tapi at Surat",
+   "river": "Tapi",
+   "region": "Gujarat",
+   "country": "India",
+   "lat": 21.225,
+   "lon": 72.825,
+   "mean_m3s": 485.88
+  },
+  {
+   "id": "GEO-25.225_75.825",
+   "name": "Chambal at Kota",
+   "river": "Chambal",
+   "region": "Rajasthan",
+   "country": "India",
+   "lat": 25.225,
+   "lon": 75.825,
+   "mean_m3s": 49.27
+  },
+  {
+   "id": "GEO-10.125_76.325",
+   "name": "Periyar at Aluva",
+   "river": "Periyar",
+   "region": "Kerala",
+   "country": "India",
+   "lat": 10.125,
+   "lon": 76.325,
+   "mean_m3s": 170.85
+  },
+  {
+   "id": "GEO-34.125_77.525",
+   "name": "Indus at Leh",
+   "river": "Indus",
+   "region": "Ladakh",
+   "country": "India",
+   "lat": 34.125,
+   "lon": 77.525,
+   "mean_m3s": 187.54
+  }
+ ]
+}

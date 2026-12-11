@@ -13,8 +13,16 @@ OPS = {"<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge,
 DEFAULT_RULES = Path(__file__).with_name("starter_rules.json")
 
 
+def load_config(path: Path = DEFAULT_RULES) -> dict:
+    return json.loads(path.read_text())
+
+
 def load_rules(path: Path = DEFAULT_RULES) -> list[dict]:
-    return json.loads(path.read_text())["rules"]
+    return load_config(path)["rules"]
+
+
+def load_activities(path: Path = DEFAULT_RULES) -> dict:
+    return {k: v for k, v in load_config(path).get("activities", {}).items() if not k.startswith("_")}
 
 
 def _check(cond: list, facts: dict) -> tuple[bool, str | None, bool]:
@@ -45,4 +53,4 @@ def evaluate(rule: dict, facts: dict) -> dict:
 
 
 def evaluate_all(facts: dict, rules: list[dict] | None = None) -> list[dict]:
-    return [evaluate(r, facts) for r in (rules or load_rules())]
+    return [evaluate(r, facts) for r in (load_rules() if rules is None else rules)]

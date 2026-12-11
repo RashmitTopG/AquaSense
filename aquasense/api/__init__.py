@@ -1,1 +1,1 @@
-"""FastAPI app goes here (v1). See docs/DESIGN.md section 4."""
+"""FastAPI app: see app.py. Run with `make run`."""

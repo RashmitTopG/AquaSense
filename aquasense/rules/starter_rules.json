@@ -1,29 +1,419 @@
 {
-  "_note": "Starter thresholds are placeholders to get the pipeline running. They are NOT validated health guidance. Tune them using history/backtesting and official state criteria. Levels are checked top-down; the first match wins.",
+  "_note": "Thresholds marked CPCB follow India's Central Pollution Control Board criteria (Designated Best Use classes, primary bathing-water criteria); check them against the current CPCB text before citing. All other thresholds are placeholders to get the pipeline running, NOT validated health guidance. Levels are checked top-down; the first match wins.",
+  "_facts": {
+    "rain_48h_mm": "Open-Meteo: rain in the past 48 h (now) or forecast for the day and the day before (outlook)",
+    "air_tmax_c": "Open-Meteo: daily max air temperature",
+    "wind_max_kmh": "Open-Meteo: daily max wind speed at 10 m",
+    "water_temp_c / do_mg_l / turbidity_fnu / ...": "USGS: latest sensor value, only if fresher than max_age_hours",
+    "flood_stage_level": "NOAA NWPS: 0 below action stage, 1 action, 2 minor, 3 moderate, 4 major (observed now, or the day's forecast peak in the outlook)",
+    "flood_forecast_level": "NOAA NWPS: highest level in the current stage forecast",
+    "nws_flood_alert": "NWS: 2 flood/flash-flood warning, 1 flood watch/advisory/statement, 0 none",
+    "cyan_cells_ml": "EPA CyAN: satellite cyanobacteria estimate, only if the image is under 14 days old",
+    "flow_pct_all": "GloFAS model (global mode): today's modelled discharge as a percentile of the cell's 10-year daily record",
+    "flow_pct_season": "GloFAS model (global mode): the same, but only against days within ±15 days of today's date in past years",
+    "dry_days_before": "Open-Meteo: consecutive days with < 1 mm rain before the 48-h rain window (a dry spell). Missing if the weather history is too short to tell",
+    "field: ph / do_mg_l / water_temp_c / turbidity_ntu / ...": "Field samples (your own measurements): the most recent value of each parameter from samples in the last 7 days. Lab results win over field kits on the same day",
+    "fecal_coliform_mpn / total_coliform_mpn / bod_mg_l": "Field samples, usually lab results (MPN/100 mL, mg/L)",
+    "h2s_positive": "Field samples: H2S strip test, 1 = positive (black) after 24-48 h, a sign of faecal contamination",
+    "free_ammonia_n_mg_l": "Derived from total ammonia (as N), pH and water temperature (Emerson et al. 1975)",
+    "phosphate_po4_mg_l": "Field samples: phosphate test kit, mg/L as PO4"
+  },
   "rules": [
     {
       "id": "runoff",
       "title": "Runoff / turbidity risk",
       "levels": [
-        {"level": "high", "any": [["rain_48h_mm", ">=", 50], ["turbidity_fnu", ">=", 100]]},
-        {"level": "elevated", "any": [["rain_48h_mm", ">=", 25], ["turbidity_fnu", ">=", 40]]}
+        {
+          "level": "high",
+          "any": [
+            [
+              "rain_48h_mm",
+              ">=",
+              50
+            ],
+            [
+              "turbidity_fnu",
+              ">=",
+              100
+            ],
+            [
+              "turbidity_ntu",
+              ">=",
+              100
+            ]
+          ]
+        },
+        {
+          "level": "elevated",
+          "any": [
+            [
+              "rain_48h_mm",
+              ">=",
+              25
+            ],
+            [
+              "turbidity_fnu",
+              ">=",
+              40
+            ],
+            [
+              "turbidity_ntu",
+              ">=",
+              40
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "first_flush",
+      "title": "First flush after a dry spell",
+      "_why": "The first heavy rain after weeks of dry weather washes sewage, garbage and road dirt that built up in drains into rivers and lakes in one pulse. In India this hits hardest at the start of the monsoon.",
+      "levels": [
+        {
+          "level": "high",
+          "all": [
+            [
+              "rain_48h_mm",
+              ">=",
+              25
+            ],
+            [
+              "dry_days_before",
+              ">=",
+              14
+            ]
+          ]
+        },
+        {
+          "level": "elevated",
+          "all": [
+            [
+              "rain_48h_mm",
+              ">=",
+              10
+            ],
+            [
+              "dry_days_before",
+              ">=",
+              7
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sewage",
+      "title": "Sewage / bathing quality (CPCB)",
+      "_why": "CPCB primary bathing-water criteria: faecal coliform <= 500 MPN/100 mL desirable, 2,500 maximum permissible; BOD <= 3 mg/L; pH 6.5-8.5. A positive H2S strip test also points to faecal contamination.",
+      "levels": [
+        {
+          "level": "high",
+          "any": [
+            [
+              "fecal_coliform_mpn",
+              ">",
+              2500
+            ]
+          ]
+        },
+        {
+          "level": "elevated",
+          "any": [
+            [
+              "fecal_coliform_mpn",
+              ">",
+              500
+            ],
+            [
+              "bod_mg_l",
+              ">",
+              3
+            ],
+            [
+              "h2s_positive",
+              ">=",
+              1
+            ],
+            [
+              "ph",
+              "<",
+              6.5
+            ],
+            [
+              "ph",
+              ">",
+              8.5
+            ]
+          ]
+        }
       ]
     },
     {
       "id": "algal_bloom",
       "title": "Algal bloom conditions",
       "levels": [
-        {"level": "high", "all": [["water_temp_c", ">=", 27], ["wind_max_kmh", "<", 12]]},
-        {"level": "elevated", "any": [["water_temp_c", ">=", 25], ["air_tmax_c", ">=", 30]]}
-      ]
+        {
+          "level": "high",
+          "any": [
+            [
+              "cyan_cells_ml",
+              ">=",
+              100000
+            ]
+          ],
+          "all": [
+            [
+              "water_temp_c",
+              ">=",
+              27
+            ],
+            [
+              "wind_max_kmh",
+              "<",
+              12
+            ]
+          ]
+        },
+        {
+          "level": "elevated",
+          "any": [
+            [
+              "cyan_cells_ml",
+              ">=",
+              20000
+            ],
+            [
+              "water_temp_c",
+              ">=",
+              25
+            ],
+            [
+              "air_tmax_c",
+              ">=",
+              30
+            ],
+            [
+              "phosphate_po4_mg_l",
+              ">=",
+              0.3
+            ]
+          ]
+        }
+      ],
+      "_why": "Warm, still, nutrient-rich water grows algae. 0.3 mg/L phosphate (as PO4) is about 0.1 mg/L as P, a common eutrophy threshold."
     },
     {
       "id": "low_oxygen",
-      "title": "Low dissolved oxygen / fish stress",
+      "title": "Low oxygen / fish stress",
       "levels": [
-        {"level": "high", "any": [["do_mg_l", "<", 3]]},
-        {"level": "elevated", "any": [["do_mg_l", "<", 5]]}
+        {
+          "level": "high",
+          "any": [
+            [
+              "do_mg_l",
+              "<",
+              3
+            ]
+          ]
+        },
+        {
+          "level": "elevated",
+          "any": [
+            [
+              "do_mg_l",
+              "<",
+              5
+            ],
+            [
+              "free_ammonia_n_mg_l",
+              ">",
+              1.2
+            ]
+          ]
+        }
+      ],
+      "_why": "Fish need dissolved oxygen; CPCB class D (fisheries) needs DO >= 4 mg/L and free ammonia (as N) <= 1.2 mg/L."
+    },
+    {
+      "id": "flood",
+      "title": "Flood / high flow",
+      "levels": [
+        {
+          "level": "high",
+          "any": [
+            [
+              "flood_stage_level",
+              ">=",
+              2
+            ],
+            [
+              "nws_flood_alert",
+              ">=",
+              2
+            ],
+            [
+              "flow_pct_all",
+              ">=",
+              99.5
+            ]
+          ]
+        },
+        {
+          "level": "elevated",
+          "any": [
+            [
+              "flood_stage_level",
+              ">=",
+              1
+            ],
+            [
+              "flood_forecast_level",
+              ">=",
+              2
+            ],
+            [
+              "nws_flood_alert",
+              ">=",
+              1
+            ],
+            [
+              "flow_pct_all",
+              ">=",
+              98
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "low_flow",
+      "title": "Low flow / pollution concentration",
+      "_why": "Unusually low flow for the time of year leaves less water to dilute sewage and runoff (a big issue on rivers like the Yamuna in the dry season).",
+      "levels": [
+        {
+          "level": "high",
+          "any": [
+            [
+              "flow_pct_season",
+              "<=",
+              2
+            ]
+          ]
+        },
+        {
+          "level": "elevated",
+          "any": [
+            [
+              "flow_pct_season",
+              "<=",
+              10
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cold_water",
+      "title": "Cold water shock",
+      "in_overall": false,
+      "_why": "A swimmer-safety rule, not a water-quality one: it feeds the activity scores but not the site's overall map color.",
+      "levels": [
+        {
+          "level": "high",
+          "any": [
+            [
+              "water_temp_c",
+              "<",
+              10
+            ]
+          ]
+        },
+        {
+          "level": "elevated",
+          "any": [
+            [
+              "water_temp_c",
+              "<",
+              15
+            ]
+          ]
+        }
       ]
     }
-  ]
+  ],
+  "activities": {
+    "_note": "Score = 100 - sum(weight x penalty), penalty: low 0, elevated 0.5, high 1, unknown 0. If a rule in avoid_if_high is high, the verdict is 'avoid'. Weights are editable in the web UI (saved in the browser only). If an activity lists requires_any_fact and none of those facts is available (e.g. global mode, which has no water-quality sensors), the verdict is 'limited' and no score is given: weather and flow alone can't say whether water is clean enough to swim in or eat fish from.",
+    "swim": {
+      "title": "Swim",
+      "weights": {
+        "runoff": 30,
+        "algal_bloom": 45,
+        "low_oxygen": 0,
+        "flood": 45,
+        "cold_water": 35,
+        "low_flow": 25,
+        "sewage": 60,
+        "first_flush": 35
+      },
+      "avoid_if_high": [
+        "algal_bloom",
+        "flood",
+        "runoff",
+        "sewage"
+      ],
+      "requires_any_fact": [
+        "water_temp_c",
+        "do_mg_l",
+        "turbidity_fnu",
+        "cyan_cells_ml",
+        "fecal_coliform_mpn",
+        "total_coliform_mpn",
+        "bod_mg_l",
+        "h2s_positive",
+        "turbidity_ntu"
+      ]
+    },
+    "paddle": {
+      "title": "Paddle",
+      "weights": {
+        "runoff": 10,
+        "algal_bloom": 20,
+        "low_oxygen": 0,
+        "flood": 60,
+        "cold_water": 20,
+        "low_flow": 15,
+        "sewage": 15,
+        "first_flush": 10
+      },
+      "avoid_if_high": [
+        "flood"
+      ]
+    },
+    "fish": {
+      "title": "Fish",
+      "weights": {
+        "runoff": 15,
+        "algal_bloom": 25,
+        "low_oxygen": 40,
+        "flood": 35,
+        "cold_water": 0,
+        "low_flow": 25,
+        "sewage": 20,
+        "first_flush": 15
+      },
+      "avoid_if_high": [
+        "flood"
+      ],
+      "requires_any_fact": [
+        "water_temp_c",
+        "do_mg_l",
+        "turbidity_fnu",
+        "cyan_cells_ml",
+        "free_ammonia_n_mg_l",
+        "bod_mg_l",
+        "fecal_coliform_mpn"
+      ]
+    }
+  }
 }

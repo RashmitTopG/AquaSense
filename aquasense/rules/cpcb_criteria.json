@@ -1,0 +1,36 @@
+{
+  "_source": "CPCB, Use Based Classification of Surface Waters in India (Designated Best Use), and the Primary Water Quality Criteria for Bathing Waters (Environment (Protection) Rules, 1986, Schedule; amended 2000). Copied from CPCB publications. Check against the current CPCB text before citing in a paper.",
+  "_note": "Each condition is [parameter, operator, limit]. A class is met only if every one of its conditions is measured and passes. Classes are assessed independently: they are not a strict ladder (class D has no coliform limit, class E has no DO limit).",
+  "classes": [
+    {
+      "class": "A",
+      "use": "Drinking water source without conventional treatment but after disinfection",
+      "criteria": [["total_coliform_mpn", "<=", 50], ["ph", ">=", 6.5], ["ph", "<=", 8.5], ["do_mg_l", ">=", 6], ["bod_mg_l", "<=", 2]]
+    },
+    {
+      "class": "B",
+      "use": "Outdoor bathing (organised)",
+      "criteria": [["total_coliform_mpn", "<=", 500], ["ph", ">=", 6.5], ["ph", "<=", 8.5], ["do_mg_l", ">=", 5], ["bod_mg_l", "<=", 3]]
+    },
+    {
+      "class": "C",
+      "use": "Drinking water source after conventional treatment and disinfection",
+      "criteria": [["total_coliform_mpn", "<=", 5000], ["ph", ">=", 6], ["ph", "<=", 9], ["do_mg_l", ">=", 4], ["bod_mg_l", "<=", 3]]
+    },
+    {
+      "class": "D",
+      "use": "Propagation of wildlife and fisheries",
+      "criteria": [["ph", ">=", 6.5], ["ph", "<=", 8.5], ["do_mg_l", ">=", 4], ["free_ammonia_n_mg_l", "<=", 1.2]]
+    },
+    {
+      "class": "E",
+      "use": "Irrigation, industrial cooling, controlled waste disposal",
+      "criteria": [["ph", ">=", 6], ["ph", "<=", 8.5], ["ec_us_cm", "<=", 2250], ["sar", "<=", 26], ["boron_mg_l", "<=", 2]]
+    }
+  ],
+  "bathing": {
+    "title": "Primary water quality criteria for bathing water",
+    "criteria": [["fecal_coliform_mpn", "<=", 2500], ["bod_mg_l", "<=", 3], ["do_mg_l", ">=", 5], ["ph", ">=", 6.5], ["ph", "<=", 8.5]],
+    "desirable": [["fecal_coliform_mpn", "<=", 500]]
+  }
+}
