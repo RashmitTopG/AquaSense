@@ -1,6 +1,6 @@
 # AquaSense (working name)
 
-Water-quality context for rivers, lakes and beaches, built **only from free public APIs** and **transparent rules**. There's no ML and no hardware.
+Water-quality context for rivers, lakes and beaches, built **only from free public APIs** and **transparent rules**, with no hardware. The core runs on rules; a separate dissolved-oxygen ML model trained on CPCB data lives in [colab_oxygen_model/](colab_oxygen_model/). What's in and out of scope: [docs/SCOPE.md](docs/SCOPE.md).
 
 It works in two modes:
 - **US (live sensors):** USGS real-time sensors, NOAA flood gauges, NWS alerts and EPA satellite bloom data.
@@ -105,6 +105,7 @@ scripts/snapshot.py  terminal snapshot
 web/                 map page: index.html, app.js, hydrograph.js, style.css (MapLibre GL, no build step)
 tests/               offline unit tests
 docs/DESIGN.md       APIs, features, architecture, roadmap
+docs/SCOPE.md        what's in and out of scope, success criteria, limits
 docs/RESEARCH_INDIA.md  research gaps, own-data plan and paper options for India
 docs/FIELD_PROTOCOL.md  how to sample, QC, lab subset, CSV columns
 data/                local cache + SQLite (git-ignored)
