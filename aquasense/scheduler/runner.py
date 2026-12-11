@@ -18,6 +18,7 @@ from ..fetchers import usgs
 log = logging.getLogger("aquasense.scheduler")
 
 INTERVAL_S = int(os.environ.get("AQUASENSE_REFRESH_SECONDS") or 900)
+PRESET_MAX_AGE_S = 3600  # featured rivers are rebuilt when their snapshot is older than this
 # Seeded on first run so the map has something to show; the design doc suggests starting with one region.
 CHART_PREF = ["discharge_cfs", "gage_height_ft", "turbidity_fnu", "water_temp_c"]  # same order as web/app.js
 DEFAULT_WATCHLIST = ["USGS-01646500",  # Potomac River at Little Falls, DC
@@ -53,6 +54,21 @@ def refresh_all() -> dict:
                 usgs.fetch_history(sid, usgs.CODE_BY_NAME[param], days=7)
         except Exception as err:  # noqa: BLE001 - the snapshot is saved; a cold chart is only slower
             log.info("history warm-up for %s failed: %s", sid, err)
+    # Featured rivers: keep a recent snapshot of each so the home page and map can show live status without the
+    # user opening every river. Model data changes slowly, so an hour is fresh enough.
+    watched = set(store.watched_ids())
+    for p in service.presets():
+        if p["id"] in watched:
+            continue
+        age = store.snapshot_age_s(p["id"])
+        if age is not None and age < PRESET_MAX_AGE_S:
+            continue
+        try:
+            store.save_snapshot(service.build_snapshot(p["id"]))
+            ok += 1
+        except Exception as err:  # noqa: BLE001
+            failed[p["id"]] = f"{type(err).__name__}: {err}"
+            log.warning("refresh %s failed: %s", p["id"], err)
     log.info("refreshed %d site(s), %d failed", ok, len(failed))
     try:  # field samples imported from CSV get their weather/flow/satellite context here if the import's own pass failed
         filled = service.fill_missing_context()

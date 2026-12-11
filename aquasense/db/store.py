@@ -111,15 +111,18 @@ def drop_snapshot(site_id: str, db_path: Path | None = None) -> None:
 def watchlist(db_path: Path | None = None) -> list[dict]:
     with connect(db_path) as conn:
         rows = conn.execute(
-            "SELECT w.site_id, w.added_at, s.name, s.lat, s.lon, n.fetched_at, n.worst_level, n.json "
+            "SELECT w.site_id, w.added_at, s.name, s.lat, s.lon, s.meta_json, n.fetched_at, n.worst_level, n.json "
             "FROM watchlist w JOIN sites s ON s.id = w.site_id LEFT JOIN snapshots n ON n.site_id = w.site_id "
             "ORDER BY s.name").fetchall()
+    summaries = latest_summaries([r["site_id"] for r in rows if r["json"]], db_path)
     out = []
     for r in rows:
         now = json.loads(r["json"])["now"] if r["json"] else []
+        meta = json.loads(r["meta_json"] or "{}")
         out.append({"id": r["site_id"], "name": r["name"], "lat": r["lat"], "lon": r["lon"],
+                    "state": meta.get("state"), "country": meta.get("country"),
                     "added_at": r["added_at"], "fetched_at": r["fetched_at"], "worst_level": r["worst_level"],
-                    "levels": {x["id"]: x["level"] for x in now}})
+                    "levels": {x["id"]: x["level"] for x in now}, "summary": summaries.get(r["site_id"])})
     return out
 
 
@@ -131,6 +134,36 @@ def latest_levels(site_ids: list[str], db_path: Path | None = None) -> dict[str,
         rows = conn.execute(f"SELECT site_id, worst_level, fetched_at FROM snapshots WHERE site_id IN "
                             f"({','.join('?' * len(site_ids))})", site_ids).fetchall()
     return {r["site_id"]: {"worst_level": r["worst_level"], "fetched_at": r["fetched_at"]} for r in rows}
+
+
+_summary_cache: dict[tuple[str, str], dict] = {}
+
+
+def latest_summaries(site_ids: list[str], db_path: Path | None = None) -> dict[str, dict]:
+    """{site_id: service.summarize(snapshot)} for sites with a stored snapshot. Cached per (site, fetched_at)."""
+    from ..service import summarize
+
+    if not site_ids:
+        return {}
+    with connect(db_path) as conn:
+        rows = conn.execute(f"SELECT site_id, fetched_at FROM snapshots WHERE site_id IN "
+                            f"({','.join('?' * len(site_ids))})", site_ids).fetchall()
+        out = {}
+        for r in rows:
+            key = (r["site_id"], r["fetched_at"])
+            if key not in _summary_cache:
+                snap = json.loads(conn.execute("SELECT json FROM snapshots WHERE site_id = ?", (r["site_id"],)).fetchone()[0])
+                for old in [k for k in _summary_cache if k[0] == r["site_id"]]:
+                    del _summary_cache[old]
+                _summary_cache[key] = summarize(snap)
+            out[r["site_id"]] = _summary_cache[key]
+    return out
+
+
+def snapshot_age_s(site_id: str, db_path: Path | None = None) -> float | None:
+    with connect(db_path) as conn:
+        row = conn.execute("SELECT fetched_at FROM snapshots WHERE site_id = ?", (site_id,)).fetchone()
+    return None if not row else (datetime.now(timezone.utc) - datetime.fromisoformat(row["fetched_at"])).total_seconds()
 
 
 def watch(site: dict, db_path: Path | None = None) -> None:

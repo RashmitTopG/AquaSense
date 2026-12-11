@@ -412,6 +412,75 @@ def build_geo_snapshot(site_id: str) -> dict:
     }
 
 
+# ------------------------------------------------------------------ compact summaries (home page, map colours)
+LEVEL_ORDER = ["unknown", "low", "elevated", "high"]
+
+
+def flow_words(pct: float | None) -> str | None:
+    """Plain words for a flow percentile against the same time of year."""
+    if pct is None:
+        return None
+    if pct < 10:
+        return "Much lower than usual"
+    if pct < 25:
+        return "Lower than usual"
+    if pct <= 75:
+        return "Usual for the season"
+    if pct <= 90:
+        return "Higher than usual"
+    return "Much higher than usual"
+
+
+def summarize(snap: dict, rules: list[dict] | None = None) -> dict:
+    """What a list row or map dot needs, in plain words: today's level, the week's worst, flow and its trend,
+    rain ahead and a 37-day sparkline. Built from a stored snapshot, so it costs no API calls."""
+    rules = load_rules() if rules is None else rules
+    skip = {r["id"] for r in rules if r.get("in_overall") is False}
+    titles = {r["id"]: r["title"].split(" /")[0] for r in rules}
+    now_level = worst_level(snap["now"], rules)
+    hot_now = [r for r in snap["now"] if r["id"] not in skip and r["level"] in ("elevated", "high")]
+    ahead = []  # (date, rule id, level) for rules that rise later this week
+    seen = {r["id"] for r in hot_now}
+    week_level = now_level
+    for d in snap.get("outlook") or []:
+        for r in d["results"]:
+            if r["id"] in skip or r["level"] not in ("elevated", "high"):
+                continue
+            if LEVEL_ORDER.index(r["level"]) > LEVEL_ORDER.index(week_level):
+                week_level = r["level"]
+            if r["id"] not in seen:
+                seen.add(r["id"])
+                ahead.append({"date": d["date"], "rule": r["id"], "title": titles.get(r["id"], r["id"]), "level": r["level"]})
+    days = (snap.get("weather") or {}).get("days") or []
+    today = (snap.get("model") or {}).get("today", {}) or {}
+    today_date = today.get("date") or (days[0]["date"] if days else None)
+    rain_ahead = sum((d.get("precip_mm") or 0) for d in days if today_date and d["date"] > today_date)
+
+    out = {
+        "fetched_at": snap["fetched_at"], "kind": snap["kind"], "level": now_level, "week_level": week_level,
+        "now_issues": [{"rule": r["id"], "title": titles.get(r["id"], r["id"]), "level": r["level"]} for r in hot_now],
+        "ahead": ahead[:3], "rain_48h_mm": snap["facts"].get("rain_48h_mm"),
+        "rain_next_7d_mm": round(rain_ahead, 1) if days else None,
+    }
+    m = snap.get("model")
+    if m and m.get("today"):
+        series = m.get("series") or []
+        t = m["today"]["date"]
+        past = [r for r in series if r["date"] <= t]
+        spark = [r for r in series if r["date"] > (past[-31]["date"] if len(past) > 30 else "")]
+        trend = None
+        if len(past) >= 4 and past[-4]["m3s"]:
+            change = (past[-1]["m3s"] - past[-4]["m3s"]) / past[-4]["m3s"]
+            trend = "rising" if change > 0.15 else "falling" if change < -0.15 else "steady"
+        sq = m.get("season_quantiles") or {}
+        out["flow"] = {
+            "m3s": m["today"]["m3s"], "pct_season": m.get("pct_season"), "words": flow_words(m.get("pct_season")),
+            "normal": [sq.get("p10"), sq.get("p90")] if sq.get("p10") is not None else None, "trend": trend,
+            "spark": [round(r["m3s"], 2) for r in spark], "spark_today": sum(1 for r in spark if r["date"] <= t) - 1,
+        }
+    return out
+
+
 def worst_level(results: list[dict], rules: list[dict] | None = None) -> str:
     """The site's overall level: the worst rule, skipping rules marked "in_overall": false."""
     rules = load_rules() if rules is None else rules

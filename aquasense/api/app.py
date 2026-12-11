@@ -118,8 +118,10 @@ def point(lat: float = Query(..., ge=-90, le=90), lon: float = Query(..., ge=-18
 
 @app.get("/api/presets", summary="Featured river points outside the US (global mode), with their last known level")
 def get_presets():
-    levels = store.latest_levels([p["id"] for p in service.presets()])
-    return {"sites": [{**p, **levels.get(p["id"], {})} for p in service.presets()]}
+    ids = [p["id"] for p in service.presets()]
+    levels = store.latest_levels(ids)
+    summaries = store.latest_summaries(ids)
+    return {"sites": [{**p, **levels.get(p["id"], {}), "summary": summaries.get(p["id"])} for p in service.presets()]}
 
 
 @app.get("/api/sites/{site_id}/history", summary="Hourly values for one parameter over recent days")

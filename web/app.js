@@ -53,6 +53,7 @@
     config: null, weights: null, watch: [], presets: [], current: null, chartParam: null,
     sitesCtl: null, lastBbox: null, mapReady: false, region: localStorage.getItem("aquasense.region") || "india",
     fieldCat: null, fieldSites: [], pick: null, fieldParam: null, sampleFormOpen: false,
+    view: "home", levelFilter: null, stateFilter: null, nearMe: null, dayPick: 0, dayPickFor: null, expertOpen: false,
   };
 
   // ---------------------------------------------------------------- helpers
@@ -106,14 +107,6 @@
     return results.filter((r) => !skip.has(r.id)).reduce((w, r) => (LEVEL_ORDER.indexOf(r.level) > LEVEL_ORDER.indexOf(w) ? r.level : w), "unknown");
   }
 
-  function pctWord(p) {
-    if (p == null) return "unknown";
-    if (p < 10) return "Unusually low";
-    if (p < 25) return "Below normal";
-    if (p <= 75) return "Normal";
-    if (p <= 90) return "Above normal";
-    return "Unusually high";
-  }
   const ordinal = (n) => { const r = Math.round(n); const s = ["th", "st", "nd", "rd"]; const v = r % 100; return r + (s[(v - 20) % 10] || s[v] || s[0]); };
 
   async function api(path, opts) {
@@ -188,7 +181,7 @@
       "circle-stroke-color": "#ffffff", "circle-stroke-width": 1.5 } });
     map.addLayer({ id: "presets", type: "circle", source: "presets", paint: {
       "circle-radius": ["interpolate", ["linear"], ["zoom"], 3, 5, 10, 9],
-      "circle-color": ["match", ["get", "level"], "high", STATUS.high.color, "elevated", STATUS.elevated.color, "low", "#13a3b3", "#13a3b3"],
+      "circle-color": ["match", ["get", "level"], "high", STATUS.high.color, "elevated", STATUS.elevated.color, "low", STATUS.low.color, "#9aa8b6"],
       "circle-stroke-color": "#ffffff", "circle-stroke-width": 2 } });
     map.addLayer({ id: "preset-labels", type: "symbol", source: "presets", minzoom: 4.2, layout: {
       "text-field": ["get", "label"], "text-font": ["Noto Sans Bold"], "text-size": 11.5,
@@ -210,7 +203,7 @@
       map.on("mouseenter", layer, (e) => {
         map.getCanvas().style.cursor = "pointer";
         const p = e.features[0].properties;
-        const sub = layer === "field" ? `Your field site · ${p.n} sample${p.n === 1 ? "" : "s"}` : layer === "presets" ? "Modelled river flow + weather" : layer === "watched" ? `Watched · ${STATUS[p.level || "unknown"].word}` : (p.quality ? "Live water-quality sensors" : "Live flow / level sensor");
+        const sub = layer === "field" ? `Your sampling site · ${p.n} sample${p.n === 1 ? "" : "s"}` : layer === "presets" ? (LEVEL_WORD[p.level] || "Open to check") : layer === "watched" ? `Watched · ${STATUS[p.level || "unknown"].word}` : (p.quality ? "Live water-quality sensors" : "Live flow / level sensor");
         hoverPopup.setLngLat(e.features[0].geometry.coordinates).setHTML(`<strong>${esc(titleCase(p.name))}</strong><br><span style="color:#5b6b7c">${esc(sub)}</span>`).addTo(map);
       });
       map.on("mouseleave", layer, () => { map.getCanvas().style.cursor = ""; hoverPopup.remove(); });
@@ -247,7 +240,10 @@
     const b = map.getBounds();
     const [w, s, e, n] = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()];
     if (!boxOverlapsUS(w, s, e, n)) {
-      showHint("Click on any river to check modelled flow and weather", 4000);
+      if (!localStorage.getItem("aquasense.hinted")) {
+        localStorage.setItem("aquasense.hinted", "1");
+        showHint("Tip: tap any river on the map to check it", 5000);
+      }
       return;
     }
     if (map.getZoom() < SENSOR_ZOOM) { showHint("Zoom in to see live USGS sensors · or click any river"); return; }
@@ -319,6 +315,7 @@
     state.region = region;
     localStorage.setItem("aquasense.region", region);
     document.querySelectorAll(".region").forEach((b) => b.classList.toggle("active", b.dataset.region === region));
+    renderLegend();
     if (!fly) return;
     const R = REGIONS[region];
     if (R.bounds) map.fitBounds(R.bounds, { padding: 30, duration: 1200 });
@@ -326,18 +323,73 @@
   }
   document.querySelectorAll(".region").forEach((b) => b.addEventListener("click", () => {
     setRegion(b.dataset.region);
-    if (state.current) goHome(); else renderHome();
+    state.stateFilter = null; state.levelFilter = null; state.nearMe = null;
+    goHome();
   }));
 
   // ---------------------------------------------------------------- routing
   function route() {
     const m = /site=((?:USGS-\d+)|(?:GEO--?[\d.]+_-?[\d.]+)|(?:FIELD-[a-z0-9-]+))/.exec(location.hash);
     if (m) openSite(m[1], { fromRoute: true });
+    else if (location.hash === "#sampling") renderSampling();
     else renderHome();
   }
   window.addEventListener("hashchange", route);
   $("#home-link").addEventListener("click", (e) => { e.preventDefault(); goHome(); });
   function goHome() { history.pushState(null, "", location.pathname); route(); }
+  function goSampling() { history.pushState(null, "", "#sampling"); route(); }
+  document.querySelectorAll(".nav-tab").forEach((t) => t.addEventListener("click", (e) => {
+    e.preventDefault();
+    if (t.dataset.view === "sampling") goSampling(); else goHome();
+  }));
+  function setNav(view) {
+    document.querySelectorAll(".nav-tab").forEach((t) => t.classList.toggle("active", t.dataset.view === view));
+  }
+
+  // ---------------------------------------------------------------- phone layout: the panel is a bottom sheet
+  const sheetEl = $("#sheet");
+  function sheet(pos) {
+    sheetEl.dataset.pos = pos;
+    sheetEl.scrollTop = 0;
+  }
+  (function wireSheet() {
+    const handle = $("#sheet-handle");
+    const order = ["peek", "half", "full"];
+    handle.addEventListener("click", () => {
+      const i = order.indexOf(sheetEl.dataset.pos || "half");
+      sheetEl.dataset.pos = order[(i + 1) % order.length];
+    });
+    let y0 = null;
+    handle.addEventListener("touchstart", (e) => { y0 = e.touches[0].clientY; }, { passive: true });
+    handle.addEventListener("touchend", (e) => {
+      if (y0 == null) return;
+      const dy = e.changedTouches[0].clientY - y0;
+      y0 = null;
+      if (Math.abs(dy) < 25) return;
+      const i = order.indexOf(sheetEl.dataset.pos || "half");
+      sheetEl.dataset.pos = order[Math.max(0, Math.min(2, i + (dy < 0 ? 1 : -1)))];
+      e.preventDefault();
+    });
+  })();
+
+  // ---------------------------------------------------------------- map key (built for the region, folded by default)
+  function renderLegend() {
+    const india = state.region === "india";
+    const rows = [
+      ["dot dot-low", "Normal"], ["dot dot-elevated", "Watch"], ["dot dot-high", "Take care"],
+      ...(india ? [] : [["dot dot-quality", "Live water-quality sensor"], ["dot dot-flow", "Live flow / level sensor"]]),
+      ...(state.fieldSites.length ? [["dot dot-field", "Your sampling site"]] : []),
+    ];
+    $("#legend").innerHTML = `<button class="legend-btn" id="legend-btn" type="button" aria-expanded="false">ⓘ Map key</button>
+      <div class="legend-body" hidden>${rows.map(([c, t]) => `<div><span class="${c}"></span>${esc(t)}</div>`).join("")}
+      <div class="legend-tip">Tap any river to check it</div></div>`;
+    $("#legend-btn").addEventListener("click", (e) => {
+      const body = $("#legend .legend-body");
+      body.hidden = !body.hidden;
+      e.currentTarget.setAttribute("aria-expanded", String(!body.hidden));
+    });
+    $("#search-input").placeholder = india ? "Search a river or town in India" : "Search a river, lake or town in the US";
+  }
 
   // ---------------------------------------------------------------- home
   async function loadWatchlist() {
@@ -348,81 +400,249 @@
   async function loadFieldSites() {
     state.fieldSites = (await api("/api/field/sites")).sites;
     updateFieldLayer();
+    renderLegend();
   }
   async function loadPresets() {
     state.presets = (await api("/api/presets")).sites;
     updatePresetLayer();
   }
 
-  function siteRow({ id, name, sub, level, model, icon: forced }) {
-    const icon = forced || (model ? "🛰️" : "📡");
-    const lv = level && level !== "none" ? pill(level) : '<span class="chip">View</span>';
-    return `<button class="site-row" data-id="${esc(id)}">
-      <span class="site-icon ${model ? "model" : ""}" aria-hidden="true">${icon}</span>
-      <span class="site-main"><div class="site-name">${esc(titleCase(name))}</div><div class="site-sub">${esc(sub)}</div></span>
-      ${lv}</button>`;
+  // ---------------------------------------------------------------- home: live list, built from server summaries
+  const LEVEL_WORD = { low: "Normal", elevated: "Watch", high: "Take care", unknown: "No data", none: "Checking…" };
+  const TREND = { rising: { arrow: "↗", word: "rising" }, falling: { arrow: "↘", word: "falling" }, steady: { arrow: "→", word: "steady" } };
+  const dayName = (d, style = "long") => new Intl.DateTimeFormat(undefined, { weekday: style, timeZone: "UTC" }).format(new Date(`${d}T12:00:00Z`));
+
+  function distanceKm(a, b) {
+    const R = 6371, rad = Math.PI / 180;
+    const dLat = (b.lat - a.lat) * rad, dLon = (b.lon - a.lon) * rad;
+    const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLon / 2) ** 2;
+    return 2 * R * Math.asin(Math.sqrt(h));
   }
+
+  function sparkline(spark, todayIdx, level) {
+    if (!spark || spark.length < 2) return "";
+    const w = 84, h = 30, pad = 2;
+    const lo = Math.min(...spark), hi = Math.max(...spark);
+    const x = (i) => pad + (i / (spark.length - 1)) * (w - 2 * pad);
+    const y = (v) => (hi === lo ? h / 2 : h - pad - ((v - lo) / (hi - lo)) * (h - 2 * pad));
+    const pts = spark.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`);
+    const t = Math.max(0, Math.min(todayIdx, spark.length - 1));
+    const past = pts.slice(0, t + 1).join(" "), fut = pts.slice(t).join(" ");
+    return `<svg class="spark lvl-${esc(level)}" viewBox="0 0 ${w} ${h}" aria-hidden="true">
+      <polyline class="p" points="${past}"/>${t < spark.length - 1 ? `<polyline class="f" points="${fut}"/>` : ""}
+      <circle cx="${x(t).toFixed(1)}" cy="${y(spark[t]).toFixed(1)}" r="2.6"/></svg>`;
+  }
+
+  function riverLine(sum) {
+    // One plain line under a river's name: what's happening, in words.
+    if (!sum) return "Checking today's conditions…";
+    const issue = sum.now_issues.slice().sort((a, b) => LEVEL_ORDER.indexOf(b.level) - LEVEL_ORDER.indexOf(a.level))[0];
+    if (issue) return `${PLAIN[issue.rule] ? PLAIN[issue.rule][issue.level] : issue.title}`;
+    const f = sum.flow;
+    const bits = [];
+    if (f && f.words) bits.push(`${f.words}${f.trend && f.trend !== "steady" ? `, ${TREND[f.trend].word}` : ""}`);
+    if (sum.ahead[0]) bits.push(`${PLAIN[sum.ahead[0].rule] ? PLAIN[sum.ahead[0].rule].short : sum.ahead[0].title} from ${dayName(sum.ahead[0].date, "short")}`);
+    else if (sum.rain_next_7d_mm >= 10) bits.push(`${fmt(Math.round(sum.rain_next_7d_mm))} mm rain this week`);
+    return bits.join(" · ") || "Nothing unusual";
+  }
+
+  function riverRow(item, { distance } = {}) {
+    const sum = item.summary;
+    const level = sum ? sum.level : item.worst_level || "none";
+    const f = sum && sum.flow;
+    const place = [item.region || item.state, distance != null ? `${fmt(Math.round(distance))} km away` : null].filter(Boolean).join(" · ");
+    return `<button class="river-row lvl-${esc(level)}" data-id="${esc(item.id)}" type="button">
+      <span class="bar" aria-hidden="true"></span>
+      <span class="rr-main">
+        <span class="rr-name">${esc(titleCase(item.name))}</span>
+        <span class="rr-place">${esc(place)}</span>
+        <span class="rr-line">${f && f.trend ? `<span class="trend t-${esc(f.trend)}" title="Flow ${esc(TREND[f.trend].word)}">${TREND[f.trend].arrow}</span>` : ""}${esc(riverLine(sum))}</span>
+      </span>
+      <span class="rr-side">
+        <span class="status-chip lvl-${esc(level)}"><span class="shape" aria-hidden="true">${(LEVELS[level] || LEVELS.unknown).shape}</span>${esc(LEVEL_WORD[level] || level)}</span>
+        ${f ? sparkline(f.spark, f.spark_today, level) : ""}
+      </span>
+    </button>`;
+  }
+
+  function regionItems() {
+    if (state.region === "india") return state.presets;
+    return state.watch.filter((w) => inUS(w.lat, w.lon));
+  }
+
+  function todayCard(items) {
+    const ready = items.filter((x) => x.summary);
+    const n = items.length;
+    const dateStr = new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long" }).format(new Date());
+    if (!n) return "";
+    if (ready.length < n) {
+      return `<section class="today checking">
+        <div class="eyebrow"><span class="live-dot"></span>${esc(dateStr)}</div>
+        <h1>Checking ${n} rivers…</h1>
+        <p>Fetching today's river flow and weather for each one. This takes about a minute the first time.</p>
+        <div class="progress"><span style="width:${Math.round((ready.length / n) * 100)}%"></span></div>
+        <div class="tiny">${ready.length} of ${n} ready</div></section>`;
+    }
+    const count = { low: 0, elevated: 0, high: 0, unknown: 0 };
+    for (const x of ready) count[x.summary.level] = (count[x.summary.level] || 0) + 1;
+    const attention = count.high + count.elevated;
+    const title = count.high ? `${count.high} river${count.high === 1 ? " needs" : "s need"} care today`
+      : count.elevated ? `${count.elevated} river${count.elevated === 1 ? "" : "s"} to watch today`
+      : `All ${n} rivers look normal today`;
+    // The most notable facts, in words: extreme flow, rain on the way.
+    const notes = [];
+    const extreme = ready.filter((x) => x.summary.flow && x.summary.flow.pct_season != null)
+      .sort((a, b) => Math.abs(b.summary.flow.pct_season - 50) - Math.abs(a.summary.flow.pct_season - 50))[0];
+    if (extreme && (extreme.summary.flow.pct_season > 90 || extreme.summary.flow.pct_season < 10)) {
+      notes.push(`${shortName(extreme.name)} is running ${extreme.summary.flow.words.toLowerCase()}.`);
+    }
+    const wet = ready.filter((x) => (x.summary.rain_next_7d_mm || 0) >= 20).sort((a, b) => b.summary.rain_next_7d_mm - a.summary.rain_next_7d_mm);
+    if (wet.length) notes.push(`Rain on the way at ${wet.slice(0, 3).map((x) => shortName(x.name)).join(", ")}${wet.length > 3 ? ` and ${wet.length - 3} more` : ""}.`);
+    else notes.push("Little or no rain expected anywhere this week.");
+    const newest = Math.min(...ready.map((x) => hoursSince(x.summary.fetched_at)));
+    const chip = (lvl, label) => `<button class="count-chip lvl-${lvl} ${state.levelFilter === lvl ? "on" : ""}" data-level="${lvl}" type="button" ${count[lvl] ? "" : "disabled"}>
+      <span class="shape" aria-hidden="true">${LEVELS[lvl].shape}</span><b>${count[lvl]}</b> ${label}</button>`;
+    return `<section class="today ${count.high ? "st-high" : attention ? "st-elevated" : "st-low"}">
+      <div class="eyebrow"><span class="live-dot"></span>${esc(dateStr)} · updated ${esc(ago(newest))}</div>
+      <h1>${esc(title)}</h1>
+      <p>${esc(notes.join(" "))}</p>
+      <div class="counts">${chip("low", "normal")}${chip("elevated", "watch")}${chip("high", "take care")}</div>
+    </section>`;
+  }
+  const shortName = (name) => titleCase(name).replace(/ at .*/, "").replace(/ River.*/i, "");
 
   function renderHome() {
     state.current = null;
+    state.view = "home";
     setSelected(null);
-    document.querySelectorAll(".region").forEach((b) => b.classList.toggle("active", b.dataset.region === state.region));
-    const watchRows = state.watch.map((w) => siteRow({
-      id: w.id, name: w.name, level: w.worst_level || "unknown", model: w.id.startsWith("GEO-"),
-      sub: `${w.fetched_at ? `Updated ${ago(hoursSince(w.fetched_at))}` : "Waiting for first refresh"} · ${w.id.startsWith("GEO-") ? "modelled" : "live sensors"}`,
-    })).join("");
-    const presetRows = state.presets.map((p) => siteRow({
-      id: p.id, name: p.name, level: p.worst_level || "none", model: true,
-      sub: `${p.region} · ~${fmt(Math.round(p.mean_m3s))} m³/s average`,
-    })).join("");
-    const fieldRows = state.fieldSites.map((f) => siteRow({
-      id: f.id, name: f.name, level: f.worst_level || "none", icon: "🧪",
-      sub: `${f.water_body} · ${f.n_samples} sample${f.n_samples === 1 ? "" : "s"}${f.last_sampled ? ` · last ${f.last_sampled.slice(0, 10)}` : ""}`,
-    })).join("");
+    setNav("home");
+    sheet("half");
     const india = state.region === "india";
+    const items = regionItems();
+    const watchedIds = new Set(state.watch.map((w) => w.id));
+    let list = items.slice();
+    const regions = india ? [...new Set(state.presets.map((p) => p.region))].sort() : [];
+    if (state.stateFilter && !regions.includes(state.stateFilter)) state.stateFilter = null;
+    if (state.stateFilter) list = list.filter((x) => x.region === state.stateFilter);
+    if (state.levelFilter) list = list.filter((x) => (x.summary ? x.summary.level : "none") === state.levelFilter);
+    const rank = (x) => LEVEL_ORDER.indexOf(x.summary ? x.summary.week_level : "unknown") * 10 + LEVEL_ORDER.indexOf(x.summary ? x.summary.level : "unknown") * 100;
+    const near = state.nearMe;
+    if (near) list.sort((a, b) => distanceKm(near, a) - distanceKm(near, b));
+    else list.sort((a, b) => rank(b) - rank(a) || a.name.localeCompare(b.name));
+    const rows = list.map((x) => riverRow(x, { distance: near ? distanceKm(near, x) : null })).join("");
+    const watchedHere = india ? state.watch.filter((w) => !inUS(w.lat, w.lon)) : [];
+
     $("#panel").innerHTML = `
-      <section class="hero-home">
-        <h1>Check a river before you go</h1>
-        <p>${india
-          ? "Every major Indian river: modelled river flow (GloFAS) against its own 10-year record, plus rain and weather forecasts. Click any river on the map."
-          : "Live sensor readings from thousands of USGS stations, NOAA flood gauges, NWS alerts and satellite bloom data."}
-          Every level shows the rule and the numbers behind it.</p>
-        <div class="hero-actions">
-          ${india ? '<button class="hero-btn" data-open="GEO-25.325_83.025">Ganga at Varanasi →</button><button class="hero-btn" data-open="GEO-28.625_77.225">Yamuna at Delhi →</button>'
-                  : '<button class="hero-btn" data-open="USGS-01646500">Potomac, DC →</button><button class="hero-btn" data-open="USGS-04193500">Maumee, Ohio →</button>'}
-        </div>
+      ${todayCard(items)}
+      <div class="toolbar">
+        <button class="tool-btn ${near ? "on" : ""}" id="near-btn" type="button">📍 ${near ? "Sorted by distance" : "Near me"}</button>
+        ${india ? `<div class="state-chips" role="group" aria-label="Filter by state">
+          <button class="schip ${state.stateFilter ? "" : "on"}" data-state="" type="button">All states</button>
+          ${regions.map((r) => `<button class="schip ${state.stateFilter === r ? "on" : ""}" data-state="${esc(r)}" type="button">${esc(r)}</button>`).join("")}
+        </div>` : ""}
+      </div>
+      ${state.levelFilter ? `<div class="filter-note">Showing ${esc(LEVEL_WORD[state.levelFilter].toLowerCase())} only · <button class="linkish" id="clear-level" type="button">show all</button></div>` : ""}
+      ${watchedHere.length ? `<div class="section-title">Your watchlist</div>${watchedHere.map((w) => riverRow(w)).join("")}` : ""}
+      <div class="section-title">${india ? "Major rivers" : "Watched sensor sites"} <span class="count">${list.length}</span></div>
+      ${rows || `<div class="empty">${india ? "No rivers match this filter." : "Nothing watched in the US yet. Zoom in on the map to see live sensors, open one and press ☆ Watch."}</div>`}
+      <div class="more-card">
+        <div><strong>Not on the list?</strong> Tap any river on the map, or search a town above. We'll find the nearest river and check it.</div>
+      </div>
+      <details class="how card"><summary>How AquaSense works</summary>
+        <ul>
+          <li><strong>Live public data, simple rules.</strong> River flow comes from the GloFAS river model, weather from Open-Meteo${india ? "" : ", and US readings from USGS sensors, NOAA gauges and NWS alerts"}. Rules turn it into Normal / Watch / Take care, and every river page shows which rule fired and why.</li>
+          <li><strong>Flow is compared with the river's own past.</strong> "Higher than usual" means higher than most of the same dates over the last 10 years.</li>
+          <li><strong>What it can't tell you:</strong> whether the water is clean enough to swim in or drink. That needs a water test; see <a href="#sampling">My sampling</a>.</li>
+        </ul>
+      </details>
+      <p class="disclaimer">Guidance only, not a health ruling. Always follow official advisories (CWC flood warnings, pollution control boards, local authorities). · <a href="/docs" target="_blank" rel="noopener">API</a></p>`;
+
+    const panel = $("#panel");
+    panel.querySelectorAll(".river-row").forEach((b) => b.addEventListener("click", () => openSite(b.dataset.id)));
+    panel.querySelectorAll(".count-chip").forEach((b) => b.addEventListener("click", () => {
+      state.levelFilter = state.levelFilter === b.dataset.level ? null : b.dataset.level; renderHome();
+    }));
+    panel.querySelectorAll(".schip").forEach((b) => b.addEventListener("click", () => {
+      state.stateFilter = b.dataset.state || null; renderHome();
+      if (state.stateFilter) {
+        const pts = state.presets.filter((p) => p.region === state.stateFilter);
+        if (pts.length) fitTo(pts);
+      }
+    }));
+    $("#clear-level")?.addEventListener("click", () => { state.levelFilter = null; renderHome(); });
+    $("#near-btn").addEventListener("click", nearMe);
+    if (items.length && items.some((x) => !x.summary)) schedulePresetPoll();
+  }
+
+  function fitTo(points) {
+    if (points.length === 1) { map.flyTo({ center: [points[0].lon, points[0].lat], zoom: 8 }); return; }
+    const lons = points.map((p) => p.lon), lats = points.map((p) => p.lat);
+    map.fitBounds([[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]], { padding: 80, maxZoom: 8, duration: 900 });
+  }
+
+  let presetPoll = null;
+  function schedulePresetPoll() {
+    if (presetPoll) return;
+    presetPoll = setTimeout(async () => {
+      presetPoll = null;
+      try { await Promise.all([loadPresets(), loadWatchlist()]); } catch (_) { /* offline */ }
+      if (state.view === "home") renderHome();
+    }, 15000);
+  }
+
+  function nearMe() {
+    if (state.nearMe) { state.nearMe = null; renderHome(); return; }
+    const btn = $("#near-btn");
+    if (!navigator.geolocation) { btn.textContent = "📍 Location not available"; return; }
+    btn.textContent = "📍 Finding you…";
+    navigator.geolocation.getCurrentPosition((pos) => {
+      state.nearMe = { lat: pos.coords.latitude, lon: pos.coords.longitude };
+      if (state.region === "india" && inUS(state.nearMe.lat, state.nearMe.lon)) setRegion("us");
+      map.flyTo({ center: [state.nearMe.lon, state.nearMe.lat], zoom: 7, duration: 1200 });
+      renderHome();
+    }, (err) => {
+      btn.textContent = err.code === 1 ? "📍 Location blocked: allow it in the browser" : "📍 Couldn't find you";
+    }, { timeout: 10000, maximumAge: 600000 });
+  }
+
+  // ---------------------------------------------------------------- My sampling (researcher area)
+  function renderSampling() {
+    state.current = null;
+    state.view = "sampling";
+    setSelected(null);
+    setNav("sampling");
+    sheet("half");
+    const rows = state.fieldSites.map((f) => `<button class="river-row lvl-${esc(f.worst_level || "none")}" data-id="${esc(f.id)}" type="button">
+      <span class="bar" aria-hidden="true"></span>
+      <span class="rr-main"><span class="rr-name">${esc(f.name)}</span>
+        <span class="rr-place">${esc(f.water_body[0].toUpperCase() + f.water_body.slice(1))}</span>
+        <span class="rr-line">${f.n_samples ? `${f.n_samples} sample${f.n_samples === 1 ? "" : "s"} · last ${esc(f.last_sampled.slice(0, 10))}` : "No samples yet"}</span></span>
+      <span class="rr-side"><span class="status-chip lvl-${esc(f.worst_level || "none")}">${esc(LEVEL_WORD[f.worst_level || "none"] === "Checking…" ? "Open" : LEVEL_WORD[f.worst_level])}</span></span>
+    </button>`).join("");
+    const nSamples = state.fieldSites.reduce((a, f) => a + f.n_samples, 0);
+    $("#panel").innerHTML = `
+      <section class="today st-field">
+        <div class="eyebrow">🧪 My sampling</div>
+        <h1>${state.fieldSites.length ? `${state.fieldSites.length} site${state.fieldSites.length === 1 ? "" : "s"} · ${nSamples} sample${nSamples === 1 ? "" : "s"}` : "Measure the water yourself"}</h1>
+        <p>Weather and river models can't tell if water is clean. Your test-kit and lab results can. Each sample is checked against the CPCB water classes and joined to that day's rain, river flow and satellite pass.</p>
       </section>
-
-      <div class="section-title">Watched <span class="count">${state.watch.length}</span></div>
-      ${watchRows || '<div class="empty">Nothing watched yet. Open a river and press ☆ Watch to keep it refreshed every 15 minutes.</div>'}
-
-      <div class="section-title">Your field sites <span class="count">${state.fieldSites.length}</span> <span class="tiny" style="text-transform:none;letter-spacing:0;font-weight:500">your own measurements</span></div>
-      ${fieldRows || '<div class="empty">No field sites yet. Add the places where you take samples (a lake, a bridge, a ghat). Each sample is joined to that day\'s rain, modelled river flow and Sentinel-2 satellite pass.</div>'}
       <div class="field-tools">
-        <button class="btn primary" id="add-field-site" type="button">＋ Add field site</button>
+        <button class="btn primary" id="add-field-site" type="button">＋ Add a sampling site</button>
         <label class="btn" for="csv-file" tabindex="0">⬆ Import CSV</label><input type="file" id="csv-file" accept=".csv,text/csv" hidden>
         <a class="btn" href="/api/field/template.csv">CSV template</a>
-        ${state.fieldSites.some((f) => f.n_samples) ? '<a class="btn" href="/api/field/export.csv">⬇ Export dataset</a>' : ""}
+        ${nSamples ? '<a class="btn" href="/api/field/export.csv">⬇ Export dataset</a>' : ""}
       </div>
       <div id="field-site-form"></div>
-
-      <div class="section-title">Indian rivers <span class="count">${state.presets.length}</span> <span class="tiny" style="text-transform:none;letter-spacing:0;font-weight:500">modelled flow + weather</span></div>
-      ${presetRows}
-
-      <div class="card" style="margin-top:14px">
-        <details class="how"><summary>How it works</summary>
-          <ul>
-            <li><strong>No machine learning.</strong> Simple rules turn data into Low / Elevated / High, and each card says which rule fired and which numbers it used.</li>
-            <li><strong>US sites</strong> use live sensors (USGS), NOAA flood gauges, NWS alerts and EPA satellite bloom estimates.</li>
-            <li><strong>Everywhere else</strong> (including India) uses the GloFAS river model via Open-Meteo, plus weather. Flow is compared with that river's own last 10 years, overall and for this time of year.</li>
-            <li>Global mode has no water-quality sensors, so it can't tell if water is clean enough to swim in. Swim and fish scores say “Not enough data” there.</li>
-          </ul>
-        </details>
-      </div>
-      <p class="disclaimer">Guidance only. Thresholds are placeholders, not health rulings. Always follow official advisories.</p>`;
-    $("#panel").querySelectorAll(".site-row, [data-open]").forEach((b) => b.addEventListener("click", () => openSite(b.dataset.id || b.dataset.open)));
+      <div class="section-title">Your sites <span class="count">${state.fieldSites.length}</span></div>
+      ${rows || `<div class="empty steps"><strong>Getting started</strong><ol>
+        <li>Add the spot where you take samples: a ghat, a bridge, a lake shore.</li>
+        <li>Visit it weekly. Use a Secchi disk, test strips and a thermometer; send some samples to a lab.</li>
+        <li>Enter the results here (works on a phone at the river) or import a CSV later.</li></ol></div>`}
+      <p class="disclaimer">Kit results are screening values; CPCB classes formally need laboratory methods. Full protocol: docs/FIELD_PROTOCOL.md in the project.</p>`;
+    $("#panel").querySelectorAll(".river-row").forEach((b) => b.addEventListener("click", () => openSite(b.dataset.id)));
     $("#add-field-site").addEventListener("click", renderFieldSiteForm);
     $("#csv-file").addEventListener("change", (e) => { if (e.target.files[0]) importCsv(e.target.files[0]); });
+    if (state.fieldSites.length) fitTo(state.fieldSites);
   }
 
   // ---------------------------------------------------------------- field sites (your own measurements)
@@ -481,7 +701,7 @@
       const text = await file.text();
       const res = await api("/api/field/import", { method: "POST", headers: { "Content-Type": "text/csv" }, body: text });
       await loadFieldSites();
-      renderHome();
+      renderSampling();
       showHint(`Imported ${res.imported} sample${res.imported === 1 ? "" : "s"}${res.sites_created.length ? `, created ${res.sites_created.length} site${res.sites_created.length === 1 ? "" : "s"}` : ""}. Weather, flow and satellite context is being added in the background.`, 9000);
     } catch (err) {
       showHint(`Import failed: ${esc(err.message)}`, 12000);
@@ -493,8 +713,11 @@
     if (!fromRoute && !location.hash.includes(`site=${id}`)) history.pushState(null, "", `#site=${id}`);
     if (!refresh && state.current && state.current.site.id !== id) state.sampleFormOpen = false;
     const panel = $("#panel");
+    state.view = "site";
+    setNav(id.startsWith("FIELD-") ? "sampling" : "home");
     if (!refresh) {
-      panel.innerHTML = `<button class="back" id="back">← All rivers</button>
+      sheet("half");
+      panel.innerHTML = `<button class="back" id="back">← ${id.startsWith("FIELD-") ? "My sampling" : "All rivers"}</button>
         <div class="skeleton" style="height:210px;margin-bottom:14px"></div>
         <div class="loading"><span class="spinner"></span>Fetching ${id.startsWith("FIELD-") ? "your samples, weather and river model" : id.startsWith("GEO-") ? "river model and weather" : "live sensors, flood gauge, alerts and weather"}…</div>
         <div class="skeleton" style="height:150px;margin-bottom:14px"></div>`;
@@ -508,7 +731,11 @@
       const usSite = snap.kind === "sensors" || inUS(s.lat, s.lon);
       setRegion(usSite ? "us" : "india", false);
       setSelected(s);
-      if (!map.getBounds().contains([s.lon, s.lat]) || map.getZoom() < 7) map.flyTo({ center: [s.lon, s.lat], zoom: snap.kind === "model" ? 9 : snap.kind === "field" ? 12 : 10.5, duration: 1400 });
+      const phone = innerWidth <= 820; // keep the river visible above the bottom sheet
+      if (phone || !map.getBounds().contains([s.lon, s.lat]) || map.getZoom() < 7) {
+        map.flyTo({ center: [s.lon, s.lat], zoom: snap.kind === "model" ? 9 : snap.kind === "field" ? 12 : 10.5, duration: 1400,
+          padding: phone ? { top: 0, bottom: sheetEl.offsetHeight, left: 0, right: 0 } : { top: 0, bottom: 0, left: 0, right: 0 } });
+      }
       const avail = snap.readings.filter((r) => r.fresh).map((r) => r.name);
       if (!state.chartParam || !avail.includes(state.chartParam)) state.chartParam = CHART_PREF.find((p) => avail.includes(p)) || avail[0] || null;
       renderSite(snap);
@@ -522,67 +749,174 @@
     }
   }
 
-  function summaryText(snap) {
-    // Rules that set the overall level go first; swimmer-safety rules (in_overall: false) are added as a note,
-    // so "Looks normal" never sits next to an unexplained "High".
-    const notOverall = new Set(state.config.rules.filter((r) => r.in_overall === false).map((r) => r.id));
-    const hot = (r) => r.level === "elevated" || r.level === "high";
-    const parts = [];
-    const notes = [];
-    for (const r of snap.now) {
-      if (!hot(r)) continue;
-      const v = r.because.length ? ` (${r.because[0].split(" ")[2]}${FACT_UNITS[r.because[0].split(" ")[0]] ? ` ${FACT_UNITS[r.because[0].split(" ")[0]]}` : ""})` : "";
-      (notOverall.has(r.id) ? notes : parts).push(`${shortTitle(r.title)} is ${r.level}${notOverall.has(r.id) ? v : ""}`);
-    }
-    const seen = new Set(snap.now.filter(hot).map((r) => r.id));
-    const dayFmt = new Intl.DateTimeFormat(undefined, { weekday: "long", timeZone: "UTC" });
-    for (const d of snap.outlook) {
-      for (const r of d.results) {
-        if (hot(r) && !seen.has(r.id) && !notOverall.has(r.id)) {
-          seen.add(r.id);
-          const why = r.id === "runoff" ? ` (${fmt(d.facts.rain_48h_mm)} mm of rain)` : "";
-          parts.push(`${shortTitle(r.title).toLowerCase()} rises to ${r.level} on ${dayFmt.format(new Date(`${d.date}T12:00:00Z`))}${why}`);
-        }
-      }
-    }
-    let text = parts.length ? `${parts[0][0].toUpperCase()}${parts[0].slice(1)}${parts.length > 1 ? `; ${parts.slice(1).join("; ")}` : ""}.`
-      : "Water conditions: no rule is above Low now or in the 7-day forecast.";
-    if (notes.length) text += ` Note for swimmers: ${notes.join("; ").replace(/^./, (c) => c.toLowerCase())}.`;
-    if (snap.kind === "model") text += " Based on modelled river flow and weather; there are no water-quality sensors here.";
-    if (snap.kind === "field") text += Object.keys(snap.field.recent_facts).length
-      ? ` Uses your samples from the last ${snap.field.max_age_days} days plus weather${snap.model ? " and modelled river flow" : ""}.`
-      : ` No sample in the last ${snap.field.max_age_days} days, so only weather${snap.model ? " and river-flow" : ""} rules apply.`;
-    return text;
+  // ---------------------------------------------------------------- plain language for each rule
+  const PLAIN = {
+    runoff: { name: "Rain run-off", short: "run-off", low: "No heavy rain in the last 2 days", elevated: "Recent rain may be washing dirt and waste in", high: "Heavy rain is washing dirt and waste in", unknown: "No rain data" },
+    first_flush: { name: "First rain after a dry spell", short: "first-flush rain", low: "No first heavy rain after a dry spell", elevated: "First rain after a dry spell: expect dirtier water", high: "Heavy first rain after a long dry spell: expect very dirty water", unknown: "Not enough rain history" },
+    sewage: { name: "Sewage", short: "sewage", low: "Sewage tests within the CPCB bathing limits", elevated: "Signs of sewage in the water", high: "Sewage above the CPCB bathing limit", unknown: "Needs a water test" },
+    algal_bloom: { name: "Algae", short: "algae", low: "Conditions don't favour algae blooms", elevated: "Warm, calm water that favours algae", high: "Algae bloom likely", unknown: "No data" },
+    low_oxygen: { name: "Oxygen for fish", short: "low oxygen", low: "Enough oxygen for fish", elevated: "Oxygen is low for fish", high: "Oxygen dangerously low for fish", unknown: "Needs a water test" },
+    flood: { name: "Flooding", short: "high water", low: "No sign of flooding", elevated: "River running high: stay back from the banks", high: "Flood-level flow: stay away from the water", unknown: "No flow data" },
+    low_flow: { name: "Low water", short: "low water", low: "Enough water in the river", elevated: "Low flow, so pollution is less diluted", high: "Very low flow: pollution is concentrated", unknown: "No flow data" },
+    cold_water: { name: "Cold water", short: "cold water", low: "Water isn't dangerously cold", elevated: "Cold water: take care getting in", high: "Cold-shock risk: don't get in", unknown: "Needs a water temperature" },
+  };
+  const HEADLINE = { low: "Normal today", elevated: "Worth watching today", high: "Take care today", unknown: "Not enough data" };
+  const ACT_NAME = { swim: "Swimming", paddle: "Boating", fish: "Fishing" };
+  const ACT_WORD = { good: "OK", caution: "Take care", poor: "Not advised", avoid: "Avoid", limited: "Unknown" };
+
+  const hot = (r) => r.level === "elevated" || r.level === "high";
+  const notOverall = () => new Set(state.config.rules.filter((r) => r.in_overall === false).map((r) => r.id));
+
+  function siteToday(snap) {
+    // The forecast ("outlook") starts tomorrow, so today is the day before its first date.
+    if (snap.model && snap.model.today) return snap.model.today.date;
+    if (!snap.outlook[0]) return null;
+    const d = new Date(`${snap.outlook[0].date}T12:00:00Z`);
+    d.setUTCDate(d.getUTCDate() - 1);
+    return d.toISOString().slice(0, 10);
+  }
+  function relDay(snap, date) {
+    const t = siteToday(snap);
+    if (date === t) return "today";
+    const n = new Date(`${t}T12:00:00Z`); n.setUTCDate(n.getUTCDate() + 1);
+    return date === n.toISOString().slice(0, 10) ? "tomorrow" : dayName(date);
+  }
+  function dayCols(snap) {
+    const t = siteToday(snap);
+    return [...(t ? [{ date: t, results: snap.now, label: "Today" }] : []),
+      ...snap.outlook.map((d) => ({ date: d.date, results: d.results, label: dayName(d.date, "short") }))];
   }
 
-  function statTiles(snap) {
-    const f = snap.facts;
-    const tiles = [];
-    const tile = (k, v, unit, d) => `<div class="stat"><div class="k">${esc(k)}</div><div class="v">${v}${unit ? `<small>${esc(unit)}</small>` : ""}</div><div class="d">${d || "&nbsp;"}</div></div>`;
-    if (snap.kind === "field") {
-      const f = snap.field;
-      const last = f.last_sampled;
-      tiles.push(tile("Last sample", last ? esc(last.slice(0, 10)) : "–", "", last ? ago(hoursSince(last)) : "none yet"));
-      const c = f.cpcb;
-      tiles.push(tile("CPCB class", c && c.best_class ? esc(c.best_class) : "–", "",
-        c ? (c.best_class ? esc(c.classes.find((x) => x.class === c.best_class).use.split(" (")[0]) : "not enough data") : `no sample in ${f.max_age_days} days`));
-    } else if (snap.kind === "model") {
-      const m = snap.model;
-      const sq = m.season_quantiles || {};
-      tiles.push(tile("River flow (model)", m.today ? fmt(m.today.m3s) : "–", "m³/s", sq.p10 != null ? `Normal now: ${fmt(sq.p10)}–${fmt(sq.p90)}` : ""));
-      tiles.push(tile("Vs. this time of year", esc(pctWord(m.pct_season)), "", m.pct_season != null ? `${ordinal(m.pct_season)} percentile of 10 years` : ""));
-    } else {
-      const r = Object.fromEntries(snap.readings.filter((x) => x.used).map((x) => [x.name, x]));
-      const pick = (name) => r[name] ? [fmt(r[name].value), cleanUnit(r[name].unit), ago(r[name].age_hours)] : ["–", "", "no sensor"];
-      const [wt, wtu, wta] = pick("water_temp_c");
-      tiles.push(tile("Water temperature", wt, wtu, wta));
-      const flowName = r.discharge_cfs ? "discharge_cfs" : "gage_height_ft";
-      const [fv, fu, fa] = pick(flowName);
-      tiles.push(tile(r.discharge_cfs ? "River flow" : "Gage height", fv, fu, fa));
+  function rainWeek(snap) {
+    const days = snap.weather.days || [];
+    const todayStr = siteToday(snap);
+    const ahead = days.filter((d) => todayStr && d.date >= todayStr).slice(0, 7);
+    const total = ahead.reduce((a, d) => a + (d.precip_mm || 0), 0);
+    const wettest = ahead.reduce((a, d) => ((d.precip_mm || 0) > (a ? a.precip_mm || 0 : -1) ? d : a), null);
+    return { total, wettest, days: ahead };
+  }
+
+  function plainSummary(snap) {
+    const skip = notOverall();
+    const parts = [];
+    const issues = snap.now.filter((r) => hot(r) && !skip.has(r.id));
+    if (issues.length) parts.push(`${issues.map((r) => (PLAIN[r.id] || {})[r.level] || r.title).join(". ")}.`);
+    const m = snap.model;
+    if (m && m.pct_season != null) {
+      const month = new Intl.DateTimeFormat(undefined, { month: "long" }).format(new Date());
+      const words = flowWords(m.pct_season);
+      const tr = flowTrend(m);
+      parts.push(`Flow is ${words.toLowerCase()} for ${month}${tr && tr !== "steady" ? ` and ${tr}` : ""}.`);
     }
-    tiles.push(tile("Rain, past 48 h", f.rain_48h_mm != null ? fmt(f.rain_48h_mm) : "–", "mm", "Open-Meteo"));
-    tiles.push(tile("Max air temp today", f.air_tmax_c != null ? fmt(f.air_tmax_c) : "–", "°C", f.wind_max_kmh != null ? `Wind up to ${fmt(f.wind_max_kmh)} km/h` : ""));
-    return `<div class="stats">${tiles.join("")}</div>`;
+    const seen = new Set(issues.map((r) => r.id));
+    for (const d of snap.outlook) {
+      const r = d.results.find((x) => hot(x) && !skip.has(x.id) && !seen.has(x.id));
+      if (r) { parts.push(`Watch for ${(PLAIN[r.id] || { short: r.title }).short} from ${relDay(snap, d.date)}.`); break; }
+    }
+    const rw = rainWeek(snap);
+    if (rw.days.length) {
+      const when = relDay(snap, rw.wettest.date);
+      parts.push(rw.total < 2 ? "No real rain expected this week."
+        : `Rain expected this week, heaviest ${when === "today" || when === "tomorrow" ? when : `on ${when}`} (${fmt(Math.round(rw.wettest.precip_mm))} mm).`);
+    }
+    const swimNote = snap.now.filter((r) => hot(r) && skip.has(r.id));
+    if (swimNote.length) parts.push(`For swimmers: ${swimNote.map((r) => (PLAIN[r.id] || {})[r.level] || r.title).join("; ").toLowerCase()}.`);
+    return parts.join(" ");
+  }
+
+  function flowWords(p) {
+    if (p == null) return "unknown";
+    return p < 10 ? "Much lower than usual" : p < 25 ? "Lower than usual" : p <= 75 ? "Usual" : p <= 90 ? "Higher than usual" : "Much higher than usual";
+  }
+  function flowTrend(m) {
+    const past = (m.series || []).filter((r) => m.today && r.date <= m.today.date);
+    if (past.length < 4 || !past[past.length - 4].m3s) return null;
+    const c = (past[past.length - 1].m3s - past[past.length - 4].m3s) / past[past.length - 4].m3s;
+    return c > 0.15 ? "rising" : c < -0.15 ? "falling" : "steady";
+  }
+
+  function activityChips(snap) {
+    return Object.keys(state.weights).map((k) => {
+      const a = scoreActivity(k, snap.now, snap.facts);
+      let word = ACT_WORD[a.verdict], sub = "";
+      if (a.verdict === "limited") sub = "needs a water test";
+      else if (a.verdict === "avoid") sub = a.avoid.join(", ").toLowerCase();
+      else if (a.verdict === "good" && snap.kind === "model") { word = "Likely OK"; sub = "from flow and weather only"; }
+      else if (a.reasons.length) sub = a.reasons.map((x) => x.split(":")[0].toLowerCase()).join(", ");
+      return `<div class="act-chip v-${esc(a.verdict)}"><span class="ai" aria-hidden="true">${ACT_ICON[k] || ""}</span>
+        <span><span class="an">${esc(ACT_NAME[k] || a.title)}</span><span class="aw">${esc(word)}</span>${sub ? `<span class="as">${esc(sub)}</span>` : ""}</span></div>`;
+    }).join("");
+  }
+
+  function dayStrip(snap) {
+    const skip = notOverall();
+    const rain = Object.fromEntries((snap.weather.days || []).map((d) => [d.date, d]));
+    const cols = dayCols(snap);
+    if (!cols.length) return "";
+    return `<div class="days" role="list" style="grid-template-columns: repeat(${cols.length}, 1fr)">${cols.map((c, i) => {
+      const lvl = c.results.filter((r) => !skip.has(r.id)).reduce((w, r) => (LEVEL_ORDER.indexOf(r.level) > LEVEL_ORDER.indexOf(w) ? r.level : w), "unknown");
+      const w = rain[c.date] || {};
+      const mm = w.precip_mm;
+      const icon = mm == null ? "·" : mm >= 10 ? "🌧️" : mm >= 2 ? "🌦️" : (w.tmax_c ?? 0) >= 35 ? "🔆" : "☀️";
+      return `<button class="day lvl-${lvl} ${i === state.dayPick ? "on" : ""}" data-i="${i}" role="listitem" type="button" aria-label="${esc(c.label)}: ${esc(LEVEL_WORD[lvl])}, ${mm == null ? "no rain data" : `${fmt(mm)} mm rain`}">
+        <span class="dn">${esc(c.label)}</span><span class="di" aria-hidden="true">${icon}</span>
+        <span class="dm">${mm == null ? "–" : `${fmt(Math.round(mm))} mm`}</span>
+        <span class="dl"><span class="shape" aria-hidden="true">${LEVELS[lvl].shape}</span></span></button>`;
+    }).join("")}</div><div class="day-detail" id="day-detail">${dayDetail(snap, state.dayPick)}</div>`;
+  }
+
+  function dayDetail(snap, i) {
+    const skip = notOverall();
+    const d = dayCols(snap)[i];
+    if (!d) return "";
+    const issues = d.results.filter((r) => hot(r) && !skip.has(r.id));
+    const label = i === 0 ? "Today" : dayName(d.date);
+    const w = (snap.weather.days || []).find((x) => x.date === d.date) || {};
+    const wx = [w.tmax_c != null ? `up to ${fmt(Math.round(w.tmax_c))}°C` : null, w.wind_max_kmh != null ? `wind ${fmt(Math.round(w.wind_max_kmh))} km/h` : null].filter(Boolean).join(", ");
+    return `<strong>${esc(label)}:</strong> ${issues.length ? esc(issues.map((r) => (PLAIN[r.id] || {})[r.level] || r.title).join(". ")) : "nothing to watch"}${wx ? ` <span class="muted">· ${esc(wx)}</span>` : ""}`;
+  }
+
+  function checksCard(snap) {
+    const known = snap.now.filter((r) => r.level !== "unknown");
+    const unknown = snap.now.filter((r) => r.level === "unknown");
+    const rows = known.sort((a, b) => LEVEL_ORDER.indexOf(b.level) - LEVEL_ORDER.indexOf(a.level)).map((r) => {
+      const P = PLAIN[r.id] || { name: r.title };
+      return `<div class="check lvl-${esc(r.level)}"><span class="ic" aria-hidden="true">${RULE_ICON[r.id] || "•"}</span>
+        <span class="cm"><span class="cn">${esc(P.name)}</span><span class="cw">${esc(P[r.level] || r.level)}</span></span>
+        <span class="status-chip lvl-${esc(r.level)}"><span class="shape" aria-hidden="true">${LEVELS[r.level].shape}</span>${esc(LEVEL_WORD[r.level])}</span></div>`;
+    }).join("");
+    const unk = unknown.map((r) => (PLAIN[r.id] || { name: r.title }).name.toLowerCase());
+    const canSample = snap.kind === "field";
+    return `<div class="card"><h2>What we checked</h2>${rows || '<p class="muted small">No rule could be checked here.</p>'}
+      ${unk.length ? `<div class="not-checked">Not checked here: ${esc(unk.join(", "))}. ${canSample ? "Add a sample with these measurements." : `These need a water test. <a href="#sampling">Measure it yourself →</a>`}</div>` : ""}</div>`;
+  }
+
+  function flowCard(snap) {
+    const m = snap.model;
+    if (!m || !m.today) return "";
+    const sq = m.season_quantiles || {};
+    const today = m.today.m3s;
+    let bar = "";
+    if (sq.p10 != null) {
+      const lo = Math.min(sq.p10, today) * 0.8, hi = Math.max(sq.p90, today) * 1.15;
+      const pos = (v) => `${(((v - lo) / (hi - lo)) * 100).toFixed(1)}%`;
+      bar = `<div class="flowbar" role="img" aria-label="Today ${fmt(today)} cubic metres per second; usual for this date ${fmt(sq.p10)} to ${fmt(sq.p90)}">
+          <div class="track"></div><div class="normal" style="left:${pos(sq.p10)};width:calc(${pos(sq.p90)} - ${pos(sq.p10)})"></div>
+          <div class="marker" style="left:${pos(today)}"></div><div class="lbl" style="left:${pos(today)}">Today</div></div>
+        <div class="flow-legend"><span>lower</span><span>▬ usual range for this date</span><span>higher</span></div>`;
+    }
+    const tr = flowTrend(m);
+    const peak = m.forecast_peak;
+    const month = new Intl.DateTimeFormat(undefined, { month: "long" }).format(new Date());
+    return `<div class="card"><h2>River flow</h2>
+      <div class="big-line">${esc(flowWords(m.pct_season))} for ${esc(month)}${tr ? ` · <span class="trend t-${esc(tr)}">${TREND[tr].arrow} ${esc(TREND[tr].word)}</span>` : ""}</div>
+      ${bar}
+      <div class="kv">
+        <span class="k">Flow today</span><span class="v">${fmt(Math.round(today))} m³/s</span>
+        <span class="k">Usual for this date</span><span class="v">${sq.p10 != null ? `${fmt(Math.round(sq.p10))}–${fmt(Math.round(sq.p90))} m³/s` : "–"}</span>
+        ${peak ? `<span class="k">Highest in the next 7 days</span><span class="v">${fmt(Math.round(peak.m3s))} m³/s · ${esc(dayName(peak.date))}</span>` : ""}
+      </div>
+      <p class="tiny" style="margin:10px 0 0">From the GloFAS river model (about 5 km grid), compared with the same dates over ${esc(m.record_years)} years. Dams and canals may not be fully captured: trust official CWC flood warnings over this.</p></div>`;
   }
 
   function renderSite(snap) {
@@ -591,64 +925,81 @@
     const lvl = overallLevel(snap.now);
     const fresh = snap.readings.filter((r) => r.fresh);
     const stale = snap.readings.filter((r) => !r.fresh);
-    const where = snap.kind === "model"
-      ? [s.state, s.country].filter(Boolean).join(", ")
-      : [s.site_type, s.state].filter(Boolean).join(" · ");
-    const tag = { model: "🛰️ Modelled flow + weather", field: "🧪 Your field measurements", sensors: "📡 Live sensors" }[snap.kind];
+    const where = snap.kind === "model" ? [s.state, s.country].filter(Boolean).join(", ")
+      : snap.kind === "field" ? `Your sampling site · ${s.water_body}` : [s.site_type, s.state].filter(Boolean).join(" · ");
+    const basis = { model: "Based on the river model and weather", field: "Based on your samples and weather", sensors: "Based on live sensors and weather" }[snap.kind];
+    if (state.dayPick == null || state.dayPickFor !== s.id) { state.dayPick = 0; state.dayPickFor = s.id; }
 
     panel.innerHTML = `
-      <button class="back" id="back">← All rivers</button>
-      <section class="site-hero">
-        <div class="band st-${lvl}">
-          <div class="status-line"><span class="shape" aria-hidden="true">${LEVELS[lvl].shape}</span>${esc(STATUS[lvl].word)}</div>
-          <h1>${esc(titleCase(s.name))}</h1>
-          <div class="where">${esc(where)}</div>
-          <p class="summary">${esc(summaryText(snap))}</p>
-          <div class="meta-row">
-            <span class="tag">${tag}</span>
-            <span class="tag">Updated ${esc(ago(hoursSince(snap.fetched_at)))}</span>
-            <span class="tag">${esc(s.id)}</span>
+      <button class="back" id="back">← ${snap.kind === "field" ? "My sampling" : "All rivers"}</button>
+      <section class="answer st-${lvl}">
+        <div class="a-top">
+          <div>
+            <h1>${esc(titleCase(s.name))}</h1>
+            <div class="where">${esc(where)}</div>
           </div>
+          <button class="icon-btn ${snap.watched ? "on" : ""}" id="watch-btn" type="button" aria-pressed="${snap.watched}" title="${snap.watched ? "Remove from watchlist" : "Add to watchlist"}">${snap.watched ? "★" : "☆"}</button>
         </div>
-        ${statTiles(snap)}
-        <div class="actions">
-          <button class="btn ${snap.watched ? "" : "primary"}" id="watch-btn">${snap.watched ? "★ Watching" : "☆ Watch"}</button>
-          <button class="btn" id="refresh-btn">↻ Refresh</button>
-          ${snap.sources.usgs ? `<a class="btn" href="${esc(snap.sources.usgs.url)}" target="_blank" rel="noopener">USGS page ↗</a>` : ""}
-          <button class="btn" id="share-btn" title="Copy a link to this page">🔗 Share</button>
+        <div class="verdict"><span class="vs" aria-hidden="true">${LEVELS[lvl].shape}</span>${esc(HEADLINE[lvl])}</div>
+        <p class="a-sum">${esc(plainSummary(snap))}</p>
+        <div class="acts-row">${activityChips(snap)}</div>
+        <div class="a-foot">
+          <span>${esc(basis)} · updated ${esc(ago(hoursSince(snap.fetched_at)))}</span>
+          <span class="a-actions">
+            <button class="linkish" id="refresh-btn" type="button">↻ Refresh</button>
+            <button class="linkish" id="share-btn" type="button">Share</button>
+          </span>
         </div>
       </section>
 
-      <div class="card" id="acts-card"></div>
+      <div class="card"><h2>This week</h2>${dayStrip(snap)}</div>
       ${snap.kind === "field" ? renderFieldCards(snap) : ""}
       ${renderAlerts(snap)}
-      <div class="card"><h2>Risk now <span class="aside">${{ model: "from model + weather", field: "from your samples + weather", sensors: "from live readings" }[snap.kind]}</span></h2>${renderRiskNow(snap)}</div>
-      <div class="card"><h2>7-day outlook <span class="aside">rules on the forecast</span></h2>${renderOutlook(snap)}</div>
-      ${snap.model ? renderModel(snap) : ""}
-      <div class="card chart"><h2>${{ model: "Rain and river flow", field: "Rain and your samples", sensors: "Rain → river" }[snap.kind]} <span class="aside">${{ model: "30 days + 7-day forecast", field: "90 days + 7-day forecast", sensors: "past 7 days" }[snap.kind]}</span></h2>
+      ${checksCard(snap)}
+      ${flowCard(snap)}
+      <div class="card chart"><h2>${{ model: "Rain and river flow", field: "Rain and your samples", sensors: "Rain and the river" }[snap.kind]} <span class="aside">${{ model: "last 30 days + next 7", field: "last 90 days + next 7", sensors: "last 7 days" }[snap.kind]}</span></h2>
         ${snap.kind === "field" ? fieldParamSelect(snap) : ""}
         ${snap.kind === "sensors" && fresh.length ? `<div class="chart-controls"><label class="small muted" for="param-sel">Show</label>
           <select id="param-sel">${[...new Set(fresh.map((r) => r.name))].filter((n) => /^[a-z]/.test(n))
             .map((n) => `<option value="${esc(n)}" ${n === state.chartParam ? "selected" : ""}>${esc(pretty(n))}</option>`).join("")}</select></div>` : ""}
         <div id="chart"></div>
         <div class="chart-legend" id="chart-legend"></div>
-        <details class="tbl"><summary>Table view (daily)</summary><div id="chart-table"></div></details>
+        <details class="tbl"><summary>Show as a table</summary><div id="chart-table"></div></details>
       </div>
-      ${snap.kind === "sensors" ? `<div class="card"><h2>Latest readings <span class="aside">rules ignore readings older than ${esc(snap.max_age_hours)} h</span></h2>
+      ${snap.kind === "sensors" ? `<div class="card"><h2>Latest readings <span class="aside">older than ${esc(snap.max_age_hours)} h are ignored</span></h2>
         ${renderReadings(fresh, stale)}</div>` : ""}
       ${renderGauge(snap)}
       ${renderCyan(snap)}
-      <div class="card"><h2>Sources</h2>${renderSources(snap)}</div>
-      <p class="disclaimer">Guidance only. Thresholds are placeholders, not health rulings. Check official advisories
+
+      <details class="expert card" ${state.expertOpen ? "open" : ""}><summary>Details for experts <span class="tiny">rules, scores, sources</span></summary>
+        <div class="expert-body">
+          <h3>Every rule, with the numbers it used</h3>${renderRiskNow(snap)}
+          <h3>Rules on the 7-day forecast</h3>${renderOutlook(snap)}
+          <div id="acts-card"></div>
+          <h3>Data sources</h3>${renderSources(snap)}
+          <p class="tiny">Site id <code>${esc(s.id)}</code>${snap.sources.usgs ? ` · <a href="${esc(snap.sources.usgs.url)}" target="_blank" rel="noopener">USGS page ↗</a>` : ""}</p>
+        </div>
+      </details>
+      <p class="disclaimer">Guidance only, not a health ruling. Check official advisories
       (${snap.kind === "sensors" ? "state beach programs, health departments, NWS" : "CWC flood forecasts, CPCB and state pollution control boards, local authorities"}) before swimming or eating fish.
       ${snap.kind === "field" ? "Field-kit results are screening values; CPCB classes formally need laboratory methods." : ""}</p>`;
 
-    $("#back").addEventListener("click", goHome);
+    $("#back").addEventListener("click", () => (snap.kind === "field" ? goSampling() : goHome()));
     $("#refresh-btn").addEventListener("click", (e) => { e.target.disabled = true; e.target.textContent = "Refreshing…"; openSite(s.id, { refresh: true }); });
     $("#watch-btn").addEventListener("click", toggleWatch);
     $("#share-btn").addEventListener("click", async (e) => {
-      try { await navigator.clipboard.writeText(location.href); e.target.textContent = "✓ Link copied"; } catch (_) { e.target.textContent = location.href; }
+      const text = `${titleCase(s.name)}: ${HEADLINE[lvl]}. ${plainSummary(snap)}`;
+      try {
+        if (navigator.share) { await navigator.share({ title: "AquaSense", text, url: location.href }); return; }
+        await navigator.clipboard.writeText(`${text} ${location.href}`); e.target.textContent = "✓ Copied";
+      } catch (_) { /* cancelled */ }
     });
+    panel.querySelectorAll(".day").forEach((b) => b.addEventListener("click", () => {
+      state.dayPick = +b.dataset.i;
+      panel.querySelectorAll(".day").forEach((x) => x.classList.toggle("on", x === b));
+      $("#day-detail").innerHTML = dayDetail(snap, state.dayPick);
+    }));
+    panel.querySelector(".expert").addEventListener("toggle", (e) => { state.expertOpen = e.target.open; });
     $("#param-sel")?.addEventListener("change", (e) => { state.chartParam = e.target.value; loadChart(); });
     $("#field-param-sel")?.addEventListener("change", (e) => { state.fieldParam = e.target.value; loadChart(); });
     if (snap.kind === "field") wireFieldCards(snap);
@@ -672,8 +1023,10 @@
       state.watch = res.sites;
       snap.watched = !snap.watched;
       updateWatchedLayer(); updatePresetLayer();
-      btn.textContent = snap.watched ? "★ Watching" : "☆ Watch";
-      btn.classList.toggle("primary", !snap.watched);
+      btn.textContent = snap.watched ? "★" : "☆";
+      btn.classList.toggle("on", snap.watched);
+      btn.setAttribute("aria-pressed", snap.watched);
+      btn.title = snap.watched ? "Remove from watchlist" : "Add to watchlist";
     } catch (err) {
       alert(`Couldn't update the watchlist: ${err.message}`);
     } finally { btn.disabled = false; }
@@ -711,7 +1064,7 @@
         <span class="tiny">${state.weights[k][r.id] ?? 0}</span></div>`).join("")}`).join("");
     const card = $("#acts-card");
     const wasOpen = card.querySelector("details")?.open;
-    card.innerHTML = `<h2>Should I go? <span class="aside">score = 100 − Σ weight × level</span></h2>
+    card.innerHTML = `<h3>Activity scores <span class="tiny">score = 100 − Σ weight × level</span></h3>
       <div class="acts">${tiles}</div>
       <details class="weights" ${wasOpen ? "open" : ""}><summary>Adjust how much each risk matters</summary>
         <p class="tiny">A rule costs its full weight when High and half when Elevated. Some rules are hard stops: High means Avoid.
@@ -774,41 +1127,6 @@
     html += `<p class="tiny" style="margin:10px 0 0">Forecast days use rain over that day and the day before, max air temperature and wind${
       snap.model ? ", plus the river model's flow forecast" : snap.kind === "sensors" ? ", plus the NOAA river stage forecast where one exists" : ""}. Rules that need a water sensor can't be forecast, so they show “–”.</p>`;
     return html;
-  }
-
-  function renderModel(snap) {
-    const m = snap.model;
-    if (!m || !m.today) return `<div class="card"><h2>River flow (modelled)</h2><p class="muted small">The river model has no data for this point.</p></div>`;
-    const sq = m.season_quantiles || {}, aq = m.all_quantiles || {};
-    const today = m.today.m3s;
-    let bar = "";
-    if (sq.p10 != null) {
-      const lo = Math.min(sq.p10, today) * 0.8, hi = Math.max(sq.p90, today) * 1.15;
-      const pos = (v) => `${(((v - lo) / (hi - lo)) * 100).toFixed(1)}%`;
-      bar = `<div class="flowbar" role="img" aria-label="Today ${fmt(today)} m³/s; normal for this time of year ${fmt(sq.p10)} to ${fmt(sq.p90)}">
-          <div class="track"></div>
-          <div class="normal" style="left:${pos(sq.p10)};width:calc(${pos(sq.p90)} - ${pos(sq.p10)})"></div>
-          <div class="marker" style="left:${pos(today)}"></div>
-          <div class="lbl" style="left:${pos(today)}">Today ${fmt(today)}</div>
-        </div>
-        <div class="flow-legend"><span>${fmt(lo)} m³/s</span><span>■ normal range for this date (10th–90th pct)</span><span>${fmt(hi)}</span></div>`;
-    }
-    const peak = m.forecast_peak;
-    const peakWhen = peak ? new Intl.DateTimeFormat(undefined, { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(`${peak.date}T12:00:00Z`)) : "";
-    return `<div class="card"><h2>River flow <span class="aside">modelled · GloFAS</span></h2>
-      <div class="small muted">Today's flow is <strong>${esc(pctWord(m.pct_season).toLowerCase())}</strong> for this time of year
-      (${m.pct_season != null ? `${ordinal(m.pct_season)} percentile` : "n/a"} of the past ${esc(m.record_years)} years).</div>
-      ${bar}
-      <div class="kv">
-        <span class="k">Today (model)</span><span class="v">${fmt(today)} m³/s</span>
-        <span class="k">Typical for this date (median)</span><span class="v">${sq.p50 != null ? `${fmt(sq.p50)} m³/s` : "–"}</span>
-        <span class="k">Flood-level flow (top 2% of days)</span><span class="v">${aq.p98 != null ? `${fmt(aq.p98)} m³/s` : "–"}</span>
-        <span class="k">Forecast peak, next 7 days</span><span class="v">${peak ? `${fmt(peak.m3s)} m³/s · ${esc(peakWhen)}` : "–"}</span>
-        <span class="k">Percentile vs. all days</span><span class="v">${m.pct_all != null ? ordinal(m.pct_all) : "–"}</span>
-      </div>
-      <div class="note warn">⚠️ <strong>Modelled, not measured.</strong> GloFAS simulates rivers on a ~5 km grid. Dams, barrages and canal
-      withdrawals (common on Indian rivers) may not be fully represented, so use this as an indication and trust official
-      CWC flood warnings over it.</div></div>`;
   }
 
   function renderReadings(fresh, stale) {
@@ -1204,7 +1522,9 @@
     setInterval(async () => { // keep levels current while the page is open
       try {
         await Promise.all([loadWatchlist(), loadPresets(), loadFieldSites()]);
-        if (!state.current && !document.querySelector("#fs-form")) renderHome(); // never wipe a half-filled form
+        if (document.querySelector("#fs-form")) return; // never wipe a half-filled form
+        if (state.view === "home") renderHome();
+        else if (state.view === "sampling") renderSampling();
       } catch (_) { /* offline */ }
     }, 5 * 60 * 1000);
   })();

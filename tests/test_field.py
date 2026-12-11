@@ -256,3 +256,35 @@ class StoreAndServiceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SummaryTests(unittest.TestCase):
+    """service.summarize: what the home list and map dots show for each river."""
+
+    def snap(self, now, outlook, series, pct=95, days=None):
+        return {"fetched_at": "2026-12-11T06:00:00+00:00", "kind": "model", "facts": {"rain_48h_mm": 3},
+                "now": now, "outlook": outlook,
+                "weather": {"days": days or [{"date": "2026-12-11", "precip_mm": 1}, {"date": "2026-12-12", "precip_mm": 30}]},
+                "model": {"today": {"date": "2026-12-11", "m3s": series[-1]["m3s"]}, "pct_season": pct,
+                          "season_quantiles": {"p10": 10, "p50": 20, "p90": 30}, "series": series}}
+
+    def test_levels_flow_words_trend_and_rain(self):
+        series = [{"date": f"2026-12-{d:02d}", "m3s": v} for d, v in [(8, 100), (9, 110), (10, 130), (11, 150)]]
+        now = [{"id": "flood", "level": "elevated", "title": "Flood / high flow"}, {"id": "runoff", "level": "low", "title": "Runoff"}]
+        outlook = [{"date": "2026-12-12", "results": [{"id": "runoff", "level": "high", "title": "Runoff"}]}]
+        s = service.summarize(self.snap(now, outlook, series))
+        self.assertEqual((s["level"], s["week_level"]), ("elevated", "high"))
+        self.assertEqual(s["now_issues"][0]["rule"], "flood")
+        self.assertEqual(s["ahead"][0]["rule"], "runoff")
+        self.assertEqual(s["flow"]["words"], "Much higher than usual")
+        self.assertEqual(s["flow"]["trend"], "rising")   # 100 -> 150 over 3 days
+        self.assertEqual(s["flow"]["spark_today"], 3)
+        self.assertEqual(s["rain_next_7d_mm"], 30)        # tomorrow only, not today
+
+    def test_swimmer_only_rules_do_not_set_the_level(self):
+        skip = next(r["id"] for r in RULES.values() if r.get("in_overall") is False)
+        s = service.summarize(self.snap([{"id": skip, "level": "high", "title": "x"}], [], [{"date": "2026-12-11", "m3s": 5}], pct=50))
+        self.assertEqual(s["level"], "unknown")
+        self.assertEqual(s["now_issues"], [])
+        self.assertIsNone(s["flow"]["trend"])
+        self.assertEqual(service.flow_words(50), "Usual for the season")
