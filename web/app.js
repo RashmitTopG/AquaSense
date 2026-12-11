@@ -1210,6 +1210,40 @@
       from CPCB publications: check them against the current CPCB text before citing.</p></div>`;
   }
 
+  // Estimated oxygen from the ML model (colab_oxygen_model/), from the yearly ranges of this site's samples.
+  function oxygenCard(f) {
+    const o = f.oxygen;
+    if (!o || o.status === "unavailable" || !f.n_samples) return "";
+    const head = `<h2>Oxygen estimate <span class="aside">ML model · last ${o.window_days} days of samples</span></h2>`;
+    if (o.status === "needs") {
+      return `<div class="card" id="o2-card">${head}<p class="muted small">Add ${esc(o.missing.join(", "))} to estimate the lowest
+        dissolved oxygen this year. The model was trained on CPCB lab results and needs BOD, water temperature and pH.</p></div>`;
+    }
+    if (o.status !== "ok") return `<div class="card" id="o2-card">${head}<p class="muted small">Can't estimate: ${esc(o.reason || "unknown error")}</p></div>`;
+    const low = o.low_do_likely;
+    const measured = o.measured_do_min != null
+      ? `<span class="k">You measured (lowest of ${o.n_do_measured})</span><span class="v">${fmt(o.measured_do_min)} mg/L</span>` : "";
+    const ctx = [o.river ? `river ${esc(o.river)}` : "river not recognised", o.state ? `state ${esc(o.state)}` : "state not recognised"].join(" · ");
+    const acc = o.accuracy || {};
+    return `<div class="card" id="o2-card">${head}
+      <div class="stat" style="padding:0 0 6px"><div class="k">Lowest dissolved oxygen this year (estimated)</div>
+        <div class="v">≈ ${fmt(o.do_min_mg_l)}<small>mg/L</small></div></div>
+      <div class="chips"><span class="chip ${low ? "bad" : ""}">${low
+        ? `▲ Likely below ${fmt(o.threshold_mg_l)} mg/L: measure DO`
+        : `○ Probably above ${fmt(o.threshold_mg_l)} mg/L (not a guarantee)`}</span>
+        ${o.basis === "single" ? '<span class="chip">From one sample: rough</span>' : ""}</div>
+      <div class="kv">
+        <span class="k">Samples used</span><span class="v">${o.n_samples}</span>
+        ${measured}
+        <span class="k">Matched to</span><span class="v">${ctx}</span>
+      </div>
+      <p class="tiny" style="margin:10px 0 0">A machine-learning estimate from BOD, temperature, pH${o.optional_missing.length < 4 ? ", conductivity, nitrate and coliform where given" : ""},
+        trained on 1,945 CPCB station-years (2016–2023). On stations it never saw it was off by about ${acc.mae_mg_l != null ? fmt(acc.mae_mg_l) : "0.6"} mg/L
+        and caught ${acc.low_do_recall != null ? Math.round(acc.low_do_recall * 100) : 57}% of low-oxygen years, so treat “probably above” as a hint, not a clear.
+        ${o.basis === "single" ? "It learned from yearly ranges; several samples across the year give a better estimate." : ""}
+        ${!o.river || !o.state ? "Unrecognised river or state makes it less accurate." : ""}</p></div>`;
+  }
+
   function sampleSummary(x) {
     const pref = ["secchi_cm", "turbidity_ntu", "ph", "do_mg_l", "bod_mg_l", "fecal_coliform_mpn", "water_temp_c"];
     const keys = Object.keys(x.values).sort((a, b) => (pref.indexOf(a) + 1 || 99) - (pref.indexOf(b) + 1 || 99)).slice(0, 4);
@@ -1281,7 +1315,7 @@
         <td>${esc(METHOD_LABEL(x.method))}</td><td>${sampleSummary(x)}</td>
         <td>${x.cpcb_best ? `<span class="chip">Class ${esc(x.cpcb_best)}</span>` : '<span class="tiny">–</span>'}${x.photo ? " 📷" : ""}</td></tr>
       <tr class="sdetail" data-for="${x.id}" hidden><td colspan="4">${sampleDetail(x)}</td></tr>`).join("");
-    return `${cpcbCard(f)}
+    return `${cpcbCard(f)}${oxygenCard(f)}
       <div class="card" id="samples-card"><h2>Field samples <span class="aside">${f.n_samples} total</span></h2>
         <div class="actions" style="margin:0 0 10px">
           <button class="btn primary" id="add-sample" type="button">＋ Add sample</button>

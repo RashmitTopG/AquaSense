@@ -13,7 +13,7 @@ For any site it answers three questions: *what's the water like now, what's the 
 
 ## Run it
 
-Needs Python 3.10+. No API keys.
+Needs Python 3.10–3.13 (the oxygen model pins scikit-learn 1.6.1). No API keys. **Setting up on another computer:** follow [SETUP.md](SETUP.md), or run `bash scripts/setup.sh` (Windows: `scripts\setup.ps1`).
 
 ### Web app (map + site pages + JSON API)
 

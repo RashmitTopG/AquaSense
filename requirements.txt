@@ -1,3 +1,7 @@
 # Only the web API needs these. The core library and scripts/snapshot.py are stdlib-only.
 fastapi>=0.115
 uvicorn>=0.30
+# Optional: the dissolved-oxygen ML model (colab_oxygen_model/do_model.joblib). Pinned to the version that saved it.
+scikit-learn==1.6.1
+pandas>=2.2
+joblib>=1.3

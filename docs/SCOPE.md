@@ -1,6 +1,6 @@
 # AquaSense: project scope
 
-Status: 2026-12-11. This document says what AquaSense is meant to do, what it delivers today, and what it deliberately leaves out. For the APIs and architecture see [DESIGN.md](DESIGN.md). For the India research plan see [RESEARCH_INDIA.md](RESEARCH_INDIA.md). For field sampling see [FIELD_PROTOCOL.md](FIELD_PROTOCOL.md).
+Status: 2026-12-11 (updated after the oxygen model was integrated). This document says what AquaSense is meant to do, what it delivers today, and what it deliberately leaves out. For the APIs and architecture see [DESIGN.md](DESIGN.md). For the India research plan see [RESEARCH_INDIA.md](RESEARCH_INDIA.md). For field sampling see [FIELD_PROTOCOL.md](FIELD_PROTOCOL.md). To install it on another computer see [SETUP.md](../SETUP.md).
 
 ## 1. Problem
 
@@ -66,7 +66,15 @@ A second, smaller goal is to **estimate dissolved oxygen (DO)** where it was not
   - a regressor estimates each station's **yearly minimum DO**;
   - a classifier flags **DO below 4 mg/L**, the CPCB minimum for classes C and D.
 - **Inputs.** Temperature, pH, conductivity, BOD, nitrate, coliform, river, state and year.
-- **Training.** Runs in Google Colab on a CPU in about 10 s.
+- **Training.** Runs in Google Colab on a CPU in about 10 s. The shipped model (`colab_oxygen_model/do_model.joblib`) was trained in Colab with scikit-learn 1.6.1; `requirements.txt` pins that version so the file loads.
+- **Integrated in the app** (`aquasense/oxygen.py`):
+  - **Field-site pages** show an "Oxygen estimate" card built from the yearly ranges of the last 365 days of samples. It needs BOD, water temperature and pH; conductivity, nitrate and coliform improve it.
+  - The card shows the estimated lowest DO for the year, a "likely below 4 mg/L: measure DO" flag, any DO you actually measured, and which river and state it matched (the state comes from the site's location).
+  - Field nitrate (as NO₃) is converted to nitrate as N, which is what the model was trained on.
+  - An estimate from a single sample is labelled rough, because the model learned from yearly ranges.
+  - **API:** `GET /api/oxygen/model` (status and scores) and `POST /api/oxygen/estimate` (lab values in, estimate out).
+  - **Optional by design:** if scikit-learn or the model file is missing, the app runs as before and the card is hidden.
+  - **Checked:** the app rebuilds the model inputs exactly as training did (identical predictions on all 1,945 training rows), and 11 unit tests cover it.
 
 ## 5. Out of scope
 
@@ -84,10 +92,11 @@ A second, smaller goal is to **estimate dissolved oxygen (DO)** where it was not
 | Featured sites with a live daily status | 18 of 18 | 18 of 18 |
 | Every verdict explains itself | Each rule shows its inputs and freshness | Yes ("What we checked" and the expert view) |
 | Missing data never reads as safe | Unknown state shown | Yes |
-| DO model beats simple baselines on unseen stations | Lower MAE than the median and BOD-only baselines | MAE 0.57 mg/L vs 0.89 (BOD-only) and 1.12 (median); R² 0.64 |
-| DO model holds up on later years | Beats the baselines on 2022–23 | MAE 0.63 mg/L, R² 0.50 (BOD-only: 0.87, R² 0.23) |
-| Low-DO flag | Catches most low-oxygen years | Recall 60%, precision 55%. **Below target:** used only as a "test this" prompt |
-| Automated tests | All pass | 58 passing |
+| DO model beats simple baselines on unseen stations | Lower MAE than the median and BOD-only baselines | MAE 0.58 mg/L vs 0.90 (BOD-only) and 1.12 (median); R² 0.63 |
+| DO model holds up on later years | Beats the baselines on 2022–23 | MAE 0.63 mg/L, R² 0.51 (BOD-only: 0.87, R² 0.23) |
+| Low-DO flag | Catches most low-oxygen years | Recall 57%, precision 54%. **Below target:** used only as a "test this" prompt |
+| DO model usable in the app | Loads, matches training, shown on field pages | Yes: identical predictions to training; card checked in the browser |
+| Automated tests | All pass | 69 passing |
 
 ## 7. Assumptions and constraints
 
@@ -101,15 +110,16 @@ A second, smaller goal is to **estimate dissolved oxygen (DO)** where it was not
 - **No Indus data.** The Indus at Leh has no CPCB station in the files used, so the DO model has no Indus data. Teesta (20 rows) and Periyar (9 rows) are thin.
 - **Missing years.** The 2022 major-river table isn't available (only the medium and minor rivers table), and 2024 isn't published in a reachable form.
 - **DO model limits.**
-  - It misses about 4 in 10 low-oxygen years.
-  - It needs same-visit lab values (BOD, pH, temperature) as inputs.
-  - It is not yet shown on the river pages.
+  - It misses about 4 in 10 low-oxygen years, so "probably above 4 mg/L" is shown as a hint, never as a clear.
+  - It needs same-visit lab values (BOD, pH, temperature) as inputs, so it appears on field-site pages only. The 18 featured river pages have flow and weather but no lab values, so they don't show it.
+  - It was trained on yearly ranges; estimates from one sample are rough.
+  - An unrecognised river or state (outside the 12 rivers and 22 states in the CPCB data) makes the estimate less accurate.
 - **Swim and fish scores.** Weather and flow alone can't tell whether water is clean enough to swim in, so in global mode Swim and Fish say "Not enough data".
 - **Name clash.** "AquaSense" is also the name of an aquaculture sensor paper (Arasu et al., 2024). Rename before publishing.
 
 ## 9. Future scope
 
-- **DO on river pages.** Show the oxygen estimate where field or lab values exist.
+- **DO on river pages.** Show an oxygen estimate on the featured river pages from the latest CPCB record near each site.
 - **More CPCB data.** Add monthly or real-time CPCB data if it becomes public, and more years and rivers (Teesta, Periyar, Indus).
 - **Daily oxygen.** Forecast daily oxygen from flow and weather once monthly or daily DO data is available.
 - **Alerts and sharing.** Alerts (email or Telegram), site comparison and shareable reports.

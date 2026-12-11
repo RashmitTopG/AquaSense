@@ -1,0 +1,69 @@
+{
+  "rows": 1945,
+  "stations": 474,
+  "unseen_station": {
+    "median": {
+      "mae_mg_l": 1.117,
+      "r2": -0.032,
+      "low_do_recall": 0.0,
+      "low_do_precision": 0.0
+    },
+    "bod_linear": {
+      "mae_mg_l": 0.895,
+      "r2": 0.381,
+      "low_do_recall": 0.383,
+      "low_do_precision": 0.579
+    },
+    "model": {
+      "mae_mg_l": 0.575,
+      "r2": 0.633,
+      "low_do_recall": 0.344,
+      "low_do_precision": 0.75
+    },
+    "low_do_classifier": {
+      "mae_mg_l": 0.575,
+      "r2": 0.633,
+      "low_do_recall": 0.568,
+      "low_do_precision": 0.542
+    }
+  },
+  "unseen_year": {
+    "median": {
+      "mae_mg_l": 0.97,
+      "r2": -0.004,
+      "low_do_recall": 0.0,
+      "low_do_precision": 0.0
+    },
+    "bod_linear": {
+      "mae_mg_l": 0.867,
+      "r2": 0.227,
+      "low_do_recall": 0.211,
+      "low_do_precision": 0.222
+    },
+    "model": {
+      "mae_mg_l": 0.63,
+      "r2": 0.509,
+      "low_do_recall": 0.211,
+      "low_do_precision": 0.4
+    }
+  },
+  "beats_baselines": true,
+  "importance": {
+    "state": 0.439,
+    "log_bod_mg_l_max": 0.3582,
+    "log10_fecal_coliform_mpn_max": 0.1535,
+    "river": 0.1172,
+    "log10_total_coliform_mpn_max": 0.0835,
+    "log_cond_us_cm_max": 0.0658,
+    "log_bod_mg_l_min": 0.0579,
+    "nitrate_n_mg_l_max": 0.0568,
+    "temp_c_max": 0.0439,
+    "log_cond_us_cm_min": 0.042,
+    "nitrate_n_mg_l_min": 0.0408,
+    "temp_range": 0.0296,
+    "year": 0.0266,
+    "temp_c_min": 0.0265,
+    "ph_min": 0.0215,
+    "ph_max": 0.0188
+  }
+}

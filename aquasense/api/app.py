@@ -19,7 +19,7 @@ from fastapi import Body, FastAPI, HTTPException, Path, Query, Request
 from fastapi.responses import FileResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from .. import __version__, config, field, service
+from .. import __version__, config, field, oxygen, service
 from ..db import field_store, store
 from ..fetchers import geocode, usgs
 from ..rules.engine import load_config
@@ -175,6 +175,28 @@ def _field_error(err: Exception) -> HTTPException:
     if isinstance(err, LookupError):
         return HTTPException(404, str(err))
     return _upstream(err, "field data")
+
+
+@app.get("/api/oxygen/model", summary="The dissolved-oxygen ML model: what it predicts, how it tested, and whether it's loaded")
+def oxygen_model():
+    return oxygen.info()
+
+
+@app.post("/api/oxygen/estimate", summary="Estimate the yearly minimum dissolved oxygen from lab values (ML model)")
+def oxygen_estimate(data: dict = Body(..., examples=[{
+        "river": "Yamuna", "state": "Delhi", "year": 2024,
+        "values": {"bod_mg_l": [8, 30], "temp_c": [15, 32], "ph": [7.2, 8.1], "cond_us_cm": [600, 1400],
+                   "nitrate_n_mg_l": [0.5, 3], "fecal_coliform_mpn": 500000, "total_coliform_mpn": 2000000}}])):
+    """Each value is a number (one reading) or [min, max] over a year. BOD, water temperature and pH are required.
+    Nitrate is as N. The answer is an estimate, never a substitute for measuring DO."""
+    try:
+        year = data.get("year")
+        return oxygen.estimate(data.get("values") or {}, river=data.get("river"), state=data.get("state"),
+                               year=int(year) if year not in (None, "") else None)
+    except oxygen.OxygenUnavailable as err:
+        raise HTTPException(503, str(err))
+    except (oxygen.OxygenInputError, ValueError, TypeError) as err:
+        raise HTTPException(422, str(err))
 
 
 @app.get("/api/field/params", summary="Field parameters, methods, water body types and the CPCB criteria")

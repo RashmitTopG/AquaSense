@@ -17,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import field
+from . import field, oxygen
 from .db import field_store
 from .fetchers import cyan, geocode, glofas, nwps, nws, open_meteo, sentinel2, usgs
 from .http import build_url
@@ -529,6 +529,7 @@ def build_field_snapshot(site_id: str) -> dict:
     if has_model:
         f_recent = _pool.submit(_optional, "glofas", glofas.fetch_recent, site["model_lat"], site["model_lon"])
         f_climate = _pool.submit(_optional, "glofas_climate", glofas.fetch_climate, site["model_lat"], site["model_lon"])
+    f_place = _pool.submit(_optional, "geocode", geocode.reverse, lat, lon)  # state for the oxygen model
     samples = field_store.samples(site_id)
     weather = f_weather.result()
     today = _local_now(weather).date().isoformat()
@@ -582,6 +583,9 @@ def build_field_snapshot(site_id: str) -> dict:
                        "url": build_url(open_meteo.FORECAST_URL, {"latitude": lat, "longitude": lon})},
         **sources,
     }
+    place, _ = f_place.result()
+    river_text = f"{site['name']} {site.get('notes') or ''}" if site["water_body"] in field.FLOWING else None
+    o2 = oxygen.from_field_samples(samples, _now(), river_text=river_text, state=(place or {}).get("region"))
     return {
         "site": site, "fetched_at": fetched_at, "max_age_hours": None, "kind": "field",
         "readings": [], "stale_count": 0, "facts": facts, "fact_sources": fact_sources,
@@ -591,6 +595,7 @@ def build_field_snapshot(site_id: str) -> dict:
             "samples": samples[-200:], "n_samples": len(samples), "recent_facts": sample_facts, "origin": origin,
             "cpcb": cpcb.classify(sample_facts) if sample_facts else None, "max_age_days": field.MAX_AGE_DAYS,
             "last_sampled": samples[-1]["sampled_at"] if samples else None,
+            "oxygen": o2,
         },
     }
 
